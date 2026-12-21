@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# Per-user installer for ORBI
+# Checks dependencies, links CLI & Quickshell UI, installs app icon/desktop entry,
+# and initializes config.json on first run.
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LOCAL_BIN="${XDG_BIN_HOME:-$HOME/.local/bin}"
+QS_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/quickshell"
+ICON_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/256x256/apps"
+APP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+
+echo "==> 1/3 Checking required tools..."
+missing=()
+for cmd in python3 wl-copy wl-paste hyprctl; do
+    command -v "$cmd" >/dev/null 2>&1 || missing+=("$cmd")
+done
+if ! command -v qs >/dev/null 2>&1 && ! command -v quickshell >/dev/null 2>&1; then
+    missing+=("quickshell")
+fi
+if (( ${#missing[@]} > 0 )); then
+    echo ""
+    echo "Missing required tools: ${missing[*]}"
+    echo ""
+    echo "Install on Arch Linux:"
+    echo "  sudo pacman -S --needed python wl-clipboard"
+    echo "  yay -S quickshell   # (or: paru -S quickshell)"
+    exit 1
+fi
+
+echo "==> 2/3 Installing CLI symlink, Quickshell UI & app icon..."
+chmod +x "$ROOT_DIR/bin/orbi" "$ROOT_DIR/daemon/orbid.py" "$ROOT_DIR/plugins/"*.py 2>/dev/null || true
+mkdir -p "$LOCAL_BIN" "$QS_DIR"
+ln -sf "$ROOT_DIR/bin/orbi" "$LOCAL_BIN/orbi"
+ln -sfn "$ROOT_DIR/ui" "$QS_DIR/orbi"
+
+if [[ -f "$ROOT_DIR/assets/icon.png" ]]; then
+    mkdir -p "$ICON_DIR" "$APP_DIR"
+    install -m 644 "$ROOT_DIR/assets/icon.png" "$ICON_DIR/orbi.png"
+    cat > "$APP_DIR/orbi.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=ORBI
+Comment=Fast Obsidian Command Palette & Application Launcher for Hyprland
+Exec=$LOCAL_BIN/orbi
+Icon=orbi
+Terminal=false
+Categories=Utility;System;
+Keywords=launcher;command palette;clipboard;hyprland;wayland;
+NoDisplay=true
+EOF
+fi
+
+echo "==> 3/3 Initializing config..."
+if [[ ! -f "$ROOT_DIR/config.json" && -f "$ROOT_DIR/config.example.json" ]]; then
+    cp "$ROOT_DIR/config.example.json" "$ROOT_DIR/config.json"
+    echo "    Created default config at $ROOT_DIR/config.json"
+fi
+
+echo ""
+echo "ORBI installed successfully!"
+echo "  1. Start daemon     : $LOCAL_BIN/orbi daemon"
+echo "  2. Toggle launcher  : $LOCAL_BIN/orbi"
+echo "  3. Clipboard mode   : $LOCAL_BIN/orbi clipboard"
+echo "  4. Window switcher  : $LOCAL_BIN/orbi windows"
+echo "  5. dmenu mode       : printf 'A\\nB\\n' | $LOCAL_BIN/orbi --dmenu"
+if [[ ":$PATH:" != *":$LOCAL_BIN:"* ]]; then
+    echo ""
+    echo "Tip: add ~/.local/bin to your PATH so you can just run 'orbi':"
+    echo "  export PATH=\"\$HOME/.local/bin:\$PATH\""
+fi

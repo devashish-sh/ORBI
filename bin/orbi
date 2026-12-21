@@ -1,0 +1,197 @@
+#!/usr/bin/env bash
+# ORBI — Unified CLI launcher & dmenu-compatible frontend
+# Usage:
+#   orbi [toggle]              Toggle the Command Palette (~5ms instant open)
+#   orbi daemon                Start background daemon + resident Quickshell UI
+#   orbi clipboard|windows|calc|emoji|packages|plugins|shell|web
+#   orbi open <prefix>         Open pre-filled with any prefix (e.g. ":", "@", "=")
+#   orbi --dmenu [-p PROMPT]   Read choices from stdin, print selected line to stdout
+#   orbi rescan|status|quit    Rescan apps/icons, inspect daemon status, or stop
+
+set -euo pipefail
+
+SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
+ROOT_DIR="$(cd "$(dirname "$SCRIPT_PATH")/.." && pwd)"
+DAEMON_PY="$ROOT_DIR/daemon/orbid.py"
+UI_DIR="$ROOT_DIR/ui"
+SOCK="${XDG_RUNTIME_DIR:-/tmp}/orbi.sock"
+
+send_json() {
+    python3 - "$SOCK" "$1" <<'PY'
+import json, socket, sys
+sock_path, payload = sys.argv[1], sys.argv[2]
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.settimeout(5.0)
+try:
+    s.connect(sock_path)
+    s.sendall((payload + "\n").encode("utf-8"))
+    buf = b""
+    while b"\n" not in buf:
+        chunk = s.recv(65536)
+        if not chunk:
+            break
+        buf += chunk
+    if buf:
+        sys.stdout.write(buf.decode("utf-8", errors="replace").strip() + "\n")
+finally:
+    s.close()
+PY
+}
+
+is_daemon_up() {
+    [[ -S "$SOCK" ]] && send_json '{"cmd":"ping"}' >/dev/null 2>&1
+}
+
+is_ui_connected() {
+    local out
+    out="$(send_json '{"cmd":"ping"}' 2>/dev/null || true)"
+    [[ "$out" == *'"ui_connected": true'* || "$out" == *'"ui_connected":true'* ]]
+}
+
+ensure_running() {
+    if ! is_daemon_up; then
+        setsid -f python3 "$DAEMON_PY" >/dev/null 2>&1
+        for _ in $(seq 1 30); do
+            is_daemon_up && break
+            sleep 0.08
+        done
+    fi
+    if ! is_ui_connected; then
+        local qs_bin
+        qs_bin="$(command -v qs || command -v quickshell || true)"
+        if [[ -n "$qs_bin" ]] && ! pgrep -f "quickshell.*$UI_DIR|qs -p $UI_DIR" >/dev/null 2>&1; then
+            setsid -f "$qs_bin" -p "$UI_DIR" >/dev/null 2>&1
+        fi
+        for _ in $(seq 1 40); do
+            is_ui_connected && break
+            sleep 0.08
+        done
+    fi
+}
+
+run_dmenu() {
+    local prompt="Select"
+    while (( $# > 0 )); do
+        case "$1" in
+            -p|--prompt) shift; prompt="${1:-Select}" ;;
+            --dmenu) ;;
+            *) ;;
+        esac
+        shift || true
+    done
+    ensure_running
+    python3 -c '
+import json, socket, sys
+sock_path, prompt = sys.argv[1], sys.argv[2]
+items = [line.rstrip("\r\n") for line in sys.stdin if line.rstrip("\r\n")]
+if not items:
+    sys.exit(1)
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.settimeout(310.0)
+s.connect(sock_path)
+s.sendall((json.dumps({"cmd": "dmenu", "prompt": prompt, "items": items}) + "\n").encode("utf-8"))
+buf = b""
+while b"\n" not in buf:
+    chunk = s.recv(65536)
+    if not chunk:
+        break
+    buf += chunk
+s.close()
+if not buf:
+    sys.exit(1)
+resp = json.loads(buf.decode("utf-8"))
+if resp.get("ok") and resp.get("value") is not None:
+    print(resp["value"])
+    sys.exit(0)
+sys.exit(1)
+' "$SOCK" "$prompt"
+}
+
+CMD="${1:-toggle}"
+case "$CMD" in
+    --dmenu|dmenu)
+        shift || true
+        run_dmenu "$@"
+        ;;
+    daemon)
+        ensure_running
+        echo "ORBI daemon & UI ready"
+        ;;
+    toggle|ui)
+        ensure_running
+        send_json '{"cmd":"toggle"}' >/dev/null
+        ;;
+    open)
+        ensure_running
+        pfx="${2:-}"
+        python3 - "$SOCK" "$pfx" <<'PY'
+import json, socket, sys
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.connect(sys.argv[1])
+s.sendall((json.dumps({"cmd": "open", "prefix": sys.argv[2]}) + "\n").encode("utf-8"))
+s.recv(4096)
+s.close()
+PY
+        ;;
+    clipboard|clip)
+        ensure_running
+        send_json '{"cmd":"toggle","prefix":":"}' >/dev/null
+        ;;
+    favorites|favs|fav)
+        ensure_running
+        send_json '{"cmd":"toggle","prefix":"f:"}' >/dev/null
+        ;;
+    windows|win)
+        ensure_running
+        send_json '{"cmd":"toggle","prefix":"@"}' >/dev/null
+        ;;
+    calc)
+        ensure_running
+        send_json '{"cmd":"toggle","prefix":"="}' >/dev/null
+        ;;
+    emoji|icons)
+        ensure_running
+        send_json '{"cmd":"toggle","prefix":"."}' >/dev/null
+        ;;
+    packages|pkg)
+        ensure_running
+        send_json '{"cmd":"toggle","prefix":"p:"}' >/dev/null
+        ;;
+    plugins|plug)
+        ensure_running
+        send_json '{"cmd":"toggle","prefix":";"}' >/dev/null
+        ;;
+    shell|run)
+        ensure_running
+        send_json '{"cmd":"toggle","prefix":">"}' >/dev/null
+        ;;
+    web)
+        ensure_running
+        send_json '{"cmd":"toggle","prefix":"!"}' >/dev/null
+        ;;
+    close)
+        is_daemon_up && send_json '{"cmd":"close"}' >/dev/null || true
+        ;;
+    rescan)
+        ensure_running
+        send_json '{"cmd":"rescan"}'
+        ;;
+    status|query)
+        is_daemon_up && send_json '{"cmd":"ping"}' || { echo '{"ok":false,"running":false}'; exit 1; }
+        ;;
+    quit|stop)
+        if is_daemon_up; then
+            send_json '{"cmd":"quit"}' >/dev/null 2>&1 || true
+        fi
+        pkill -f "quickshell.*$UI_DIR|qs -p $UI_DIR" 2>/dev/null || true
+        pkill -f "$DAEMON_PY" 2>/dev/null || true
+        rm -f "$SOCK"
+        ;;
+    -h|--help|help)
+        sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
+        ;;
+    *)
+        echo "Unknown command: $CMD (try: orbi --help)" >&2
+        exit 1
+        ;;
+esac

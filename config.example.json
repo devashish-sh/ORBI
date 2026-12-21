@@ -1,0 +1,26 @@
+{
+  "accent_color": "#7baa4a",
+  "theme": "obsidian",
+  "terminal": "auto",
+  "browser": "xdg-open",
+  "max_results": 100,
+  "show_preview": true,
+  "border_style": "minimal",
+  "border_anim": "none",
+  "sort_mode": "frequent",
+  "show_mode_bar": true,
+  "enabled_tabs": ["apps", "favorites", "clipboard", "windows", "calc", "emoji", "web", "shell", "packages", "plugins"],
+  "clipboard_max_items": 200,
+  "clipboard_watch": true,
+  "default_web_engine": "https://www.google.com/search?q={query}",
+  "web_bangs": {
+    "g":   { "name": "Google",     "url": "https://www.google.com/search?q={query}" },
+    "yt":  { "name": "YouTube",    "url": "https://www.youtube.com/results?search_query={query}" },
+    "aw":  { "name": "Arch Wiki",  "url": "https://wiki.archlinux.org/index.php?search={query}" },
+    "gh":  { "name": "GitHub",     "url": "https://github.com/search?q={query}" },
+    "aur": { "name": "AUR",        "url": "https://aur.archlinux.org/packages?K={query}" },
+    "rd":  { "name": "Reddit",     "url": "https://www.reddit.com/search/?q={query}" },
+    "ddg": { "name": "DuckDuckGo", "url": "https://duckduckgo.com/?q={query}" },
+    "w":   { "name": "Wikipedia",  "url": "https://en.wikipedia.org/w/index.php?search={query}" }
+  }
+}

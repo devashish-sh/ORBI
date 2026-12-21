@@ -1,0 +1,668 @@
+pragma ComponentBehavior: Bound
+
+import QtQuick
+
+// Sleek in-card Settings overlay for ORBI:
+//   - Toggle Mode Tabs Bar on/off
+//   - Toggle individual mode tabs (Favs, Clip, Win, Calc, Icons, Web, Shell, Arch, Plug)
+//   - Choose default App Sort order (Frequent / A-Z / Z-A / Favs First)
+//   - Toggle Live Preview Pane
+Rectangle {
+    id: overlay
+
+    property string iconSource: ""
+    property string wordmarkSource: ""
+    property bool showModeBar: true
+    property bool showPreview: true
+    property string borderStyle: "minimal"
+    property string borderAnim: "none"
+    property string sortMode: "frequent"
+    property var enabledTabs: []
+    property var hiddenApps: []
+    property color accentColor: "#6e8b23"
+
+    signal toggleShowModeBar()
+    signal toggleShowPreview()
+    signal borderStylePicked(string style)
+    signal borderAnimPicked(string anim)
+    signal sortModePicked(string mode)
+    signal toggleTab(string tabId)
+    signal unhideApp(string appId)
+    signal unhideAll()
+    signal closed()
+
+    readonly property var toggleableTabs: [
+        { id: "favorites", label: "♥ Favs",   desc: "Dedicated favorite apps area (f:)" },
+        { id: "clipboard", label: ": Clip",   desc: "Built-in text & image clipboard history" },
+        { id: "windows",   label: "@ Win",    desc: "Hyprland window & workspace switcher" },
+        { id: "calc",      label: "= Calc",   desc: "Calculator & unit converter" },
+        { id: "emoji",     label: ". Icons",  desc: "Emoji & Nerd Font glyph picker" },
+        { id: "web",       label: "! Web",    desc: "Web search & bangs (!g, !yt, !aw, !gh)" },
+        { id: "shell",     label: "> Shell",  desc: "Background & terminal command runner" },
+        { id: "packages",  label: "p: Arch",  desc: "Arch Linux pacman / AUR search" },
+        { id: "plugins",   label: "; Plug",   desc: "Drop-in JSON script plugins" }
+    ]
+
+    function isTabEnabled(tabId) {
+        if (!enabledTabs) return true;
+        for (let i = 0; i < enabledTabs.length; i++) {
+            if (enabledTabs[i] === tabId) return true;
+        }
+        return false;
+    }
+
+    anchors.fill: parent
+    color: "#cc0c0c0e"
+    z: 60
+
+    MouseArea {
+        anchors.fill: parent
+        onClicked: overlay.closed()
+    }
+
+    Rectangle {
+        anchors.centerIn: parent
+        width: Math.min(parent.width - 48, 520)
+        height: Math.min(parent.height - 40, contentCol.implicitHeight + 36)
+        radius: 12
+        color: "#f5161619"
+        border.width: 1
+        border.color: "#323238"
+        clip: true
+
+        MouseArea { anchors.fill: parent }
+
+        Flickable {
+            anchors.fill: parent
+            anchors.margins: 18
+            contentWidth: width
+            contentHeight: contentCol.implicitHeight
+            clip: true
+
+            Column {
+                id: contentCol
+                width: parent.width
+                spacing: 14
+
+                // Header
+                Item {
+                    width: parent.width
+                    height: 28
+
+                    Row {
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 8
+
+                        Image {
+                            id: settingsWordmark
+                            visible: overlay.wordmarkSource.length > 0
+                            anchors.verticalCenter: parent.verticalCenter
+                            source: overlay.wordmarkSource
+                            height: 25
+                            width: implicitHeight > 0 ? Math.round(height * implicitWidth / implicitHeight) : 80
+                            fillMode: Image.PreserveAspectFit
+                            smooth: true
+                            mipmap: true
+                        }
+
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: settingsWordmark.visible ? "·  Settings" : "ORBI Settings"
+                            color: "#d4d4d8"
+                            font.family: "Manrope"
+                            font.pixelSize: 13
+                            font.weight: Font.DemiBold
+                        }
+                    }
+
+                    Rectangle {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 24
+                        height: 24
+                        radius: 6
+                        color: clsMa.containsMouse ? "#28282d" : "#1c1c20"
+                        border.width: 1
+                        border.color: "#2c2c32"
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: "󰅖"
+                            color: "#a1a1aa"
+                            font.family: "JetBrainsMono Nerd Font"
+                            font.pixelSize: 12
+                        }
+
+                        MouseArea {
+                            id: clsMa
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: overlay.closed()
+                        }
+                    }
+                }
+
+                // Section 1: Display Toggles
+                Rectangle {
+                    width: parent.width
+                    height: dispCol.implicitHeight + 16
+                    radius: 9
+                    color: "#1c1c20"
+                    border.width: 1
+                    border.color: "#27272c"
+
+                    Column {
+                        id: dispCol
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.leftMargin: 12
+                        anchors.rightMargin: 12
+                        spacing: 10
+
+                        // Toggle: Show Mode Tabs Bar
+                        Item {
+                            width: parent.width
+                            height: 24
+
+                            Text {
+                                anchors.left: parent.left
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "Show Mode Tabs Bar (Apps → Plug)"
+                                color: "#e5e7eb"
+                                font.family: "Manrope"
+                                font.pixelSize: 12
+                                font.weight: Font.Medium
+                            }
+
+                            Rectangle {
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 38
+                                height: 20
+                                radius: 10
+                                color: overlay.showModeBar ? overlay.accentColor : "#2c2c32"
+                                Behavior on color { ColorAnimation { duration: 120 } }
+
+                                Rectangle {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    x: overlay.showModeBar ? (parent.width - width - 3) : 3
+                                    width: 14
+                                    height: 14
+                                    radius: 7
+                                    color: "#ffffff"
+                                    Behavior on x { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: overlay.toggleShowModeBar()
+                                }
+                            }
+                        }
+
+                        Rectangle { width: parent.width; height: 1; color: "#26262b" }
+
+                        // Toggle: Show Preview Pane
+                        Item {
+                            width: parent.width
+                            height: 24
+
+                            Text {
+                                anchors.left: parent.left
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "Show Right Preview Pane"
+                                color: "#e5e7eb"
+                                font.family: "Manrope"
+                                font.pixelSize: 12
+                                font.weight: Font.Medium
+                            }
+
+                            Rectangle {
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 38
+                                height: 20
+                                radius: 10
+                                color: overlay.showPreview ? overlay.accentColor : "#2c2c32"
+                                Behavior on color { ColorAnimation { duration: 120 } }
+
+                                Rectangle {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    x: overlay.showPreview ? (parent.width - width - 3) : 3
+                                    width: 14
+                                    height: 14
+                                    radius: 7
+                                    color: "#ffffff"
+                                    Behavior on x { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: overlay.toggleShowPreview()
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Section 2: Borders (None / Minimal / Rail / Horizon / Split)
+                Column {
+                    width: parent.width
+                    spacing: 6
+
+                    Text {
+                        text: "BORDERS"
+                        color: "#71717a"
+                        font.family: "Manrope"
+                        font.pixelSize: 10
+                        font.weight: Font.Bold
+                        font.letterSpacing: 0.8
+                    }
+
+                    Row {
+                        width: parent.width
+                        spacing: 6
+
+                        Repeater {
+                            model: [
+                                { id: "none",    lbl: "None" },
+                                { id: "minimal", lbl: "Minimal" },
+                                { id: "rail",    lbl: "Rail" },
+                                { id: "horizon", lbl: "Horizon" },
+                                { id: "split",   lbl: "Split" }
+                            ]
+
+                            Rectangle {
+                                id: bbtn
+                                required property var modelData
+                                readonly property bool active: overlay.borderStyle === bbtn.modelData.id
+                                width: Math.floor((parent.width - 24) / 5)
+                                height: 28
+                                radius: 7
+                                color: bbtn.active
+                                    ? Qt.rgba(overlay.accentColor.r, overlay.accentColor.g, overlay.accentColor.b, 0.22)
+                                    : (bMa.containsMouse ? "#26262b" : "#1c1c20")
+                                border.width: 1
+                                border.color: bbtn.active ? overlay.accentColor : "#2a2a2f"
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: bbtn.modelData.lbl
+                                    color: bbtn.active ? "#f4f4f5" : "#a1a1aa"
+                                    font.family: "Manrope"
+                                    font.pixelSize: 11
+                                    font.weight: bbtn.active ? Font.Bold : Font.Medium
+                                }
+
+                                MouseArea {
+                                    id: bMa
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: overlay.borderStylePicked(bbtn.modelData.id)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Section 3: Border Animations (None / Orbit / Sweep / ECG / Sonar)
+                Column {
+                    width: parent.width
+                    spacing: 6
+
+                    Text {
+                        text: "ANIMATIONS"
+                        color: "#71717a"
+                        font.family: "Manrope"
+                        font.pixelSize: 10
+                        font.weight: Font.Bold
+                        font.letterSpacing: 0.8
+                    }
+
+                    Row {
+                        width: parent.width
+                        spacing: 6
+
+                        Repeater {
+                            model: [
+                                { id: "none",    lbl: "None" },
+                                { id: "orbit",   lbl: "Orbit" },
+                                { id: "sweep",   lbl: "Sweep" },
+                                { id: "breathe", lbl: "Breathe" },
+                                { id: "drift",   lbl: "Drift" }
+                            ]
+
+                            Rectangle {
+                                id: abtn
+                                required property var modelData
+                                readonly property bool active: overlay.borderAnim === abtn.modelData.id
+                                width: Math.floor((parent.width - 24) / 5)
+                                height: 28
+                                radius: 7
+                                color: abtn.active
+                                    ? Qt.rgba(overlay.accentColor.r, overlay.accentColor.g, overlay.accentColor.b, 0.22)
+                                    : (aMa.containsMouse ? "#26262b" : "#1c1c20")
+                                border.width: 1
+                                border.color: abtn.active ? overlay.accentColor : "#2a2a2f"
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: abtn.modelData.lbl
+                                    color: abtn.active ? "#f4f4f5" : "#a1a1aa"
+                                    font.family: "Manrope"
+                                    font.pixelSize: 11
+                                    font.weight: abtn.active ? Font.Bold : Font.Medium
+                                }
+
+                                MouseArea {
+                                    id: aMa
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: overlay.borderAnimPicked(abtn.modelData.id)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Section 3: App Sort Order
+                Column {
+                    width: parent.width
+                    spacing: 6
+
+                    Text {
+                        text: "APP SORT ORDER"
+                        color: "#71717a"
+                        font.family: "Manrope"
+                        font.pixelSize: 10
+                        font.weight: Font.Bold
+                        font.letterSpacing: 0.8
+                    }
+
+                    Row {
+                        width: parent.width
+                        spacing: 6
+
+                        Repeater {
+                            model: [
+                                { id: "frequent",  lbl: "Most Used" },
+                                { id: "az",        lbl: "A → Z" },
+                                { id: "za",        lbl: "Z → A" },
+                                { id: "favorites", lbl: "♥ Favs First" }
+                            ]
+
+                            Rectangle {
+                                id: sbtn
+                                required property var modelData
+                                readonly property bool active: overlay.sortMode === sbtn.modelData.id
+                                width: Math.floor((parent.width - 18) / 4)
+                                height: 28
+                                radius: 7
+                                color: sbtn.active
+                                    ? Qt.rgba(overlay.accentColor.r, overlay.accentColor.g, overlay.accentColor.b, 0.22)
+                                    : (sMa.containsMouse ? "#26262b" : "#1c1c20")
+                                border.width: 1
+                                border.color: sbtn.active ? overlay.accentColor : "#2a2a2f"
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: sbtn.modelData.lbl
+                                    color: sbtn.active ? "#f4f4f5" : "#a1a1aa"
+                                    font.family: "Manrope"
+                                    font.pixelSize: 11
+                                    font.weight: sbtn.active ? Font.Bold : Font.Medium
+                                }
+
+                                MouseArea {
+                                    id: sMa
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: overlay.sortModePicked(sbtn.modelData.id)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Section 3: Enable / Disable Individual Mode Tabs
+                Column {
+                    width: parent.width
+                    spacing: 6
+
+                    Text {
+                        text: "VISIBLE MODE TABS"
+                        color: "#71717a"
+                        font.family: "Manrope"
+                        font.pixelSize: 10
+                        font.weight: Font.Bold
+                        font.letterSpacing: 0.8
+                    }
+
+                    Rectangle {
+                        width: parent.width
+                        height: tabsCol.implicitHeight + 12
+                        radius: 9
+                        color: "#1c1c20"
+                        border.width: 1
+                        border.color: "#27272c"
+
+                        Column {
+                            id: tabsCol
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.leftMargin: 12
+                            anchors.rightMargin: 12
+                            spacing: 6
+
+                            Repeater {
+                                model: overlay.toggleableTabs
+
+                                Item {
+                                    id: trow
+                                    required property var modelData
+                                    readonly property bool on: overlay.isTabEnabled(trow.modelData.id)
+                                    width: parent.width
+                                    height: 26
+
+                                    Row {
+                                        anchors.left: parent.left
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        spacing: 10
+
+                                        Text {
+                                            width: 58
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: trow.modelData.label
+                                            color: trow.on ? "#f4f4f5" : "#63636b"
+                                            font.family: "Manrope"
+                                            font.pixelSize: 11
+                                            font.weight: Font.Bold
+                                        }
+
+                                        Text {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: trow.modelData.desc
+                                            color: "#71717a"
+                                            font.family: "Manrope"
+                                            font.pixelSize: 11
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        anchors.right: parent.right
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: 34
+                                        height: 18
+                                        radius: 9
+                                        color: trow.on ? overlay.accentColor : "#2c2c32"
+                                        Behavior on color { ColorAnimation { duration: 110 } }
+
+                                        Rectangle {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            x: trow.on ? (parent.width - width - 2) : 2
+                                            width: 14
+                                            height: 14
+                                            radius: 7
+                                            color: "#ffffff"
+                                            Behavior on x { NumberAnimation { duration: 110; easing.type: Easing.OutCubic } }
+                                        }
+
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: overlay.toggleTab(trow.modelData.id)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Section 4: Hidden Apps Manager (unhide individual or all apps)
+                Column {
+                    width: parent.width
+                    spacing: 6
+
+                    Item {
+                        width: parent.width
+                        height: 18
+
+                        Text {
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "HIDDEN APPS (" + (overlay.hiddenApps ? overlay.hiddenApps.length : 0) + ")"
+                            color: "#71717a"
+                            font.family: "Manrope"
+                            font.pixelSize: 10
+                            font.weight: Font.Bold
+                            font.letterSpacing: 0.8
+                        }
+
+                        Text {
+                            visible: overlay.hiddenApps && overlay.hiddenApps.length > 1
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "Show All"
+                            color: showAllMa.containsMouse ? "#ffffff" : overlay.accentColor
+                            font.family: "Manrope"
+                            font.pixelSize: 10
+                            font.weight: Font.Bold
+
+                            MouseArea {
+                                id: showAllMa
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: overlay.unhideAll()
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        width: parent.width
+                        height: Math.max(38, hiddenCol.implicitHeight + 14)
+                        radius: 9
+                        color: "#1c1c20"
+                        border.width: 1
+                        border.color: "#27272c"
+
+                        Text {
+                            visible: !overlay.hiddenApps || overlay.hiddenApps.length === 0
+                            anchors.centerIn: parent
+                            text: "No hidden apps — press Ctrl+H on any app to hide it"
+                            color: "#63636b"
+                            font.family: "Manrope"
+                            font.pixelSize: 11
+                        }
+
+                        Column {
+                            id: hiddenCol
+                            visible: overlay.hiddenApps && overlay.hiddenApps.length > 0
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.leftMargin: 12
+                            anchors.rightMargin: 12
+                            spacing: 6
+
+                            Repeater {
+                                model: overlay.hiddenApps
+
+                                Item {
+                                    id: hrow
+                                    required property var modelData
+                                    width: parent.width
+                                    height: 26
+
+                                    Row {
+                                        anchors.left: parent.left
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        spacing: 8
+
+                                        Text {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: String(hrow.modelData.name || "")
+                                            color: "#e5e7eb"
+                                            font.family: "Manrope"
+                                            font.pixelSize: 11
+                                            font.weight: Font.Medium
+                                        }
+
+                                        Text {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: String(hrow.modelData.category || "")
+                                            color: "#63636b"
+                                            font.family: "Manrope"
+                                            font.pixelSize: 10
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        anchors.right: parent.right
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: showLbl.implicitWidth + 16
+                                        height: 22
+                                        radius: 6
+                                        color: showMa.containsMouse
+                                            ? Qt.rgba(overlay.accentColor.r, overlay.accentColor.g, overlay.accentColor.b, 0.28)
+                                            : "#26262b"
+                                        border.width: 1
+                                        border.color: showMa.containsMouse ? overlay.accentColor : "#323238"
+
+                                        Text {
+                                            id: showLbl
+                                            anchors.centerIn: parent
+                                            text: "Show"
+                                            color: "#f4f4f5"
+                                            font.family: "Manrope"
+                                            font.pixelSize: 10
+                                            font.weight: Font.DemiBold
+                                        }
+
+                                        MouseArea {
+                                            id: showMa
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: overlay.unhideApp(String(hrow.modelData.id || ""))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
