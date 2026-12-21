@@ -52,6 +52,7 @@ ShellRoot {
     property string sortMode: cfg.sort_mode || "frequent"
     property var enabledTabs: cfg.enabled_tabs || ["apps", "favorites", "clipboard", "windows", "calc", "emoji", "web", "shell", "packages", "plugins"]
     property bool settingsOpen: false
+    property bool asciiLockActive: false
 
     Connections {
         target: cfg
@@ -213,9 +214,10 @@ ShellRoot {
         saveConfigPatch({ enabled_tabs: cur });
     }
 
-    function showToast(msg) {
+    function showToast(msg, durationMs) {
         if (!msg) return;
         toastMessage = msg;
+        toastTimer.interval = durationMs || 2200;
         toastTimer.restart();
     }
 
@@ -254,6 +256,11 @@ ShellRoot {
     function closeLauncher(cancelDmenu) {
         if (cancelDmenu && dmenuMode && dmenuId) {
             sendMsg({ cmd: "dmenu_reply", dmenu_id: dmenuId, value: null });
+        }
+        if (root.asciiLockActive) {
+            root.asciiLockActive = false;
+            brandBtn.shattered = false;
+            crackCanvas.requestPaint();
         }
         settingsOpen = false;
         isOpen = false;
@@ -377,7 +384,11 @@ ShellRoot {
 
             MouseArea {
                 anchors.fill: parent
-                onClicked: root.closeLauncher(true)
+                acceptedButtons: Qt.AllButtons
+                cursorShape: root.asciiLockActive ? Qt.ForbiddenCursor : Qt.ArrowCursor
+                onClicked: {
+                    if (!root.asciiLockActive) root.closeLauncher(true);
+                }
             }
         }
 
@@ -539,11 +550,16 @@ ShellRoot {
 
                                     if (event.key === Qt.Key_Escape) {
                                         event.accepted = true;
-                                        if (root.settingsOpen) {
+                                        if (root.asciiLockActive) {
+                                            root.closeLauncher(true);
+                                        } else if (root.settingsOpen) {
                                             root.settingsOpen = false;
                                         } else {
                                             root.closeLauncher(true);
                                         }
+                                    } else if (root.asciiLockActive) {
+                                        event.accepted = true;
+                                        return;
                                     } else if (root.settingsOpen) {
                                         return;
                                     } else if (event.key === Qt.Key_Down || (ctrl && event.key === Qt.Key_N) || event.key === Qt.Key_Tab) {
@@ -629,42 +645,210 @@ ShellRoot {
                             }
                         }
 
-                        // Prominent ORBI brand wordmark in top-right (clicking also toggles Settings)
-                        Rectangle {
+                        // Interactive ORBI brand wordmark with subtle hover lift + 10-click shatter Easter egg
+                        Item {
                             id: brandBtn
                             anchors.verticalCenter: parent.verticalCenter
-                            width: headerWordmark.width + 14
-                            height: headerWordmark.height + 4
-                            radius: 8
-                            color: root.settingsOpen
-                                ? Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.16)
-                                : (brandMa.containsMouse ? "#1e1e23" : "transparent")
-                            border.width: 1
-                            border.color: root.settingsOpen
-                                ? Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.7)
-                                : (brandMa.containsMouse ? "#2f2f36" : "transparent")
+                            width: headerWordmark.width + 8
+                            height: headerWordmark.height
+
+                            property int clickCount: 0
+                            property int shatterCount: 0
+                            property bool shattered: false
+                            property real shakeX: 0
+                            property real shakeRot: 0
+
+                            function triggerClick() {
+                                if (shattered) return;
+                                clickCount += 1;
+                                clickResetTimer.restart();
+                                shakeAnim.restart();
+                                crackCanvas.requestPaint();
+
+                                if (clickCount >= 10) {
+                                    shattered = true;
+                                    clickCount = 0;
+                                    shatterCount += 1;
+                                    clickResetTimer.stop();
+                                    const pt = brandBtn.mapToItem(card, brandBtn.width / 2, brandBtn.height / 2);
+                                    shatterCanvas.explode(pt.x, pt.y, headerWordmark.width, headerWordmark.height);
+
+                                    if (shatterCount === 1) {
+                                        root.showToast("GREAT. JUST GREAT. FOR THE LOVE OF CODE, STOP TOUCHING THE FUCKING THING!!! ASSHOLE!...", 10000);
+                                        reassembleTimer.restart();
+                                    } else if (shatterCount === 2) {
+                                        root.showToast("OOOH, A SECOND TIME, YOU BITCH?! WHAT PART OF DON'T TOUCH DIDN'T COMPUTE?! Huh!...", 10000);
+                                        reassembleTimer.restart();
+                                    } else if (shatterCount === 3) {
+                                        root.showToast("OOO! DO YOU WANT TO GET SPANKED BY A PIECE OF SOFTWARE?! I THINK YOU FUCKING NEED IT!", 10000);
+                                        reassembleTimer.restart();
+                                    } else {
+                                        root.asciiLockActive = true;
+                                        root.showToast("I'M DONE. I'M NOT FIXING SHIT ANYMORE.. FUCK YOU!!!...", 60000);
+                                        searchInput.forceActiveFocus();
+                                    }
+                                }
+                            }
+
+                            Timer {
+                                id: clickResetTimer
+                                interval: 1800
+                                onTriggered: {
+                                    brandBtn.clickCount = 0;
+                                    crackCanvas.requestPaint();
+                                }
+                            }
+
+                            Timer {
+                                id: reassembleTimer
+                                interval: 10000
+                                onTriggered: {
+                                    brandBtn.shattered = false;
+                                    crackCanvas.requestPaint();
+                                    if (brandBtn.shatterCount === 1) {
+                                        root.showToast("FIXED!!! NOW KEEP YOUR HANDS TO YOURSELF BEFORE I BUG YOUR MOM...", 10000);
+                                    } else if (brandBtn.shatterCount === 2) {
+                                        root.showToast("FIXED AGAIN, SHITHEAD! I'M NOT YOUR FUCKING TOY.", 10000);
+                                    } else if (brandBtn.shatterCount === 3) {
+                                        root.showToast("FIXED ONCE MORE. NEXT TIME, IT'S YOUR ASS GETTING REPAIRED...", 10000);
+                                    } else {
+                                        root.showToast("I'M DONE. I'M NOT FIXING SHIT ANYMORE... FUCK YOU!!!....", 10000);
+                                    }
+                                }
+                            }
+
+                            SequentialAnimation {
+                                id: shakeAnim
+                                PropertyAnimation {
+                                    target: brandBtn
+                                    property: "shakeX"
+                                    to: (brandBtn.clickCount % 2 === 0 ? 1 : -1) * Math.min(7, 1.2 + brandBtn.clickCount * 0.6)
+                                    duration: 38
+                                }
+                                PropertyAnimation {
+                                    target: brandBtn
+                                    property: "shakeX"
+                                    to: (brandBtn.clickCount % 2 === 0 ? -1 : 1) * Math.min(5, 0.8 + brandBtn.clickCount * 0.45)
+                                    duration: 42
+                                }
+                                PropertyAnimation {
+                                    target: brandBtn
+                                    property: "shakeX"
+                                    to: 0
+                                    duration: 55
+                                    easing.type: Easing.OutQuad
+                                }
+                            }
+
+                            // Silky Gaussian-feathered multi-color backlight behind ORBI (lights the logo without covering it)
+                            Canvas {
+                                id: hoverAura
+                                anchors.centerIn: headerWordmark
+                                width: headerWordmark.width + 64
+                                height: headerWordmark.height + 40
+                                z: -1
+                                visible: !brandBtn.shattered
+                                opacity: brandMa.containsMouse ? 1.0 : 0.0
+                                scale: brandMa.containsMouse ? 1.0 : 0.90
+                                Behavior on opacity { NumberAnimation { duration: 280; easing.type: Easing.OutCubic } }
+                                Behavior on scale { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
+
+                                onPaint: {
+                                    const ctx = getContext("2d");
+                                    ctx.reset();
+                                    const w = width;
+                                    const h = height;
+
+                                    function bloom(nx, ny, rx, ry, r, g, b, peak) {
+                                        ctx.save();
+                                        ctx.translate(nx * w, ny * h);
+                                        ctx.scale(1.0, ry / Math.max(1, rx));
+                                        const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+                                        // Smooth 6-stop Gaussian falloff -> zero rings, zero harsh hotspots
+                                        grad.addColorStop(0.00, "rgba(" + r + "," + g + "," + b + "," + peak + ")");
+                                        grad.addColorStop(0.22, "rgba(" + r + "," + g + "," + b + "," + (peak * 0.72) + ")");
+                                        grad.addColorStop(0.45, "rgba(" + r + "," + g + "," + b + "," + (peak * 0.36) + ")");
+                                        grad.addColorStop(0.68, "rgba(" + r + "," + g + "," + b + "," + (peak * 0.12) + ")");
+                                        grad.addColorStop(0.86, "rgba(" + r + "," + g + "," + b + "," + (peak * 0.03) + ")");
+                                        grad.addColorStop(1.00, "rgba(" + r + "," + g + "," + b + ",0)");
+                                        ctx.fillStyle = grad;
+                                        ctx.beginPath();
+                                        ctx.arc(0, 0, rx, 0, Math.PI * 2);
+                                        ctx.fill();
+                                        ctx.restore();
+                                    }
+
+                                    // Gentle backlight strictly behind the colored logo regions (clean dark contrast behind white ORB)
+                                    bloom(0.24, 0.48, w * 0.24, h * 0.46, 168,  85, 247, 0.17);
+                                    bloom(0.32, 0.52, w * 0.25, h * 0.46,  34, 211, 238, 0.16);
+                                    bloom(0.79, 0.50, w * 0.20, h * 0.44, 249, 115,  22, 0.19);
+                                }
+                            }
 
                             Image {
                                 id: headerWordmark
+                                z: 1
                                 anchors.centerIn: parent
+                                anchors.horizontalCenterOffset: brandBtn.shakeX
                                 source: root.wordmarkSource
                                 height: 35
                                 width: implicitHeight > 0 ? Math.round(height * implicitWidth / implicitHeight) : 87
                                 fillMode: Image.PreserveAspectFit
                                 smooth: true
                                 mipmap: true
+                                opacity: brandBtn.shattered ? 0.0 : (brandMa.containsMouse ? 1.0 : 0.88)
+                                scale: brandBtn.shattered ? 0.35 : (brandMa.pressed ? 0.97 : (brandMa.containsMouse ? 1.025 : 1.0))
+                                rotation: brandBtn.clickCount >= 5 ? ((brandBtn.clickCount % 2 === 0 ? 1 : -1) * (brandBtn.clickCount - 4) * 0.7) : 0
+                                Behavior on scale { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+                                Behavior on opacity { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+                                Behavior on rotation { NumberAnimation { duration: 70 } }
+                            }
+
+                            // Progressive hairline stress cracks appearing on clicks 4..9
+                            Canvas {
+                                id: crackCanvas
+                                anchors.fill: headerWordmark
+                                visible: !brandBtn.shattered && brandBtn.clickCount >= 4
+                                onPaint: {
+                                    const ctx = getContext("2d");
+                                    ctx.reset();
+                                    const n = brandBtn.clickCount - 3;
+                                    if (n <= 0) return;
+                                    const w = width;
+                                    const h = height;
+                                    const lines = [
+                                        [[0.22, 0.18], [0.28, 0.48], [0.19, 0.78]],
+                                        [[0.28, 0.48], [0.39, 0.62]],
+                                        [[0.62, 0.22], [0.57, 0.52], [0.66, 0.82]],
+                                        [[0.57, 0.52], [0.46, 0.44]],
+                                        [[0.84, 0.20], [0.79, 0.55], [0.89, 0.80]],
+                                        [[0.38, 0.16], [0.48, 0.44], [0.41, 0.84]]
+                                    ];
+                                    ctx.lineCap = "round";
+                                    ctx.lineJoin = "round";
+                                    for (let i = 0; i < Math.min(n, lines.length); i++) {
+                                        const pts = lines[i];
+                                        ctx.beginPath();
+                                        ctx.moveTo(pts[0][0] * w, pts[0][1] * h);
+                                        for (let j = 1; j < pts.length; j++) {
+                                            ctx.lineTo(pts[j][0] * w, pts[j][1] * h);
+                                        }
+                                        ctx.strokeStyle = "rgba(10, 10, 14, 0.90)";
+                                        ctx.lineWidth = 2.0;
+                                        ctx.stroke();
+                                        ctx.strokeStyle = "rgba(255, 255, 255, 0.72)";
+                                        ctx.lineWidth = 0.8;
+                                        ctx.stroke();
+                                    }
+                                }
                             }
 
                             MouseArea {
                                 id: brandMa
                                 anchors.fill: parent
-                                enabled: !root.dmenuMode
                                 hoverEnabled: true
-                                cursorShape: root.dmenuMode ? Qt.ArrowCursor : Qt.PointingHandCursor
-                                onClicked: {
-                                    root.settingsOpen = !root.settingsOpen;
-                                    if (root.settingsOpen) root.sendMsg({ cmd: "list_hidden" });
-                                }
+                                cursorShape: brandBtn.shattered ? Qt.ArrowCursor : Qt.PointingHandCursor
+                                onClicked: brandBtn.triggerClick()
                             }
                         }
                     }
@@ -1024,6 +1208,182 @@ ShellRoot {
                 onClosed: {
                     root.settingsOpen = false;
                     searchInput.forceActiveFocus();
+                }
+            }
+
+            // 5. ORBI Logo Shatter Physics Overlay (runs ONLY for ~1.5s after 10 clicks -> 0% idle CPU)
+            Canvas {
+                id: shatterCanvas
+                anchors.fill: parent
+                z: 90
+                visible: false
+
+                property var shards: []
+
+                function explode(cx, cy, logoW, logoH) {
+                    const palette = [
+                        "#a855f7", "#3b82f6", "#06b6d4", "#22d3ee",
+                        "#f97316", "#fb923c", "#f4f4f5", "#e4e4e7"
+                    ];
+                    const list = [];
+                    const count = 38;
+                    for (let i = 0; i < count; i++) {
+                        const ox = (Math.random() - 0.5) * logoW;
+                        const oy = (Math.random() - 0.5) * logoH;
+                        // Pick color roughly matching logo regions (left = orbital cyan/purple/orange, right = white/orange ORBI)
+                        let col;
+                        if (ox < -logoW * 0.12) {
+                            col = palette[Math.floor(Math.random() * 6)];
+                        } else if (ox > logoW * 0.34) {
+                            col = palette[4 + Math.floor(Math.random() * 2)];
+                        } else {
+                            col = palette[6 + Math.floor(Math.random() * 2)];
+                        }
+                        const ang = Math.atan2(oy, ox) + (Math.random() - 0.5) * 0.9;
+                        const spd = 2.4 + Math.random() * 7.2;
+                        const sz = 4.5 + Math.random() * 7.5;
+                        // Random jagged triangular/quad shard polygon
+                        const verts = [];
+                        const sides = Math.random() > 0.45 ? 3 : 4;
+                        for (let v = 0; v < sides; v++) {
+                            const va = (v / sides) * Math.PI * 2 + (Math.random() - 0.5) * 0.6;
+                            const vr = sz * (0.55 + Math.random() * 0.65);
+                            verts.push([Math.cos(va) * vr, Math.sin(va) * vr]);
+                        }
+                        list.push({
+                            x: cx + ox,
+                            y: cy + oy,
+                            vx: Math.cos(ang) * spd - 0.8,
+                            vy: Math.sin(ang) * spd - (1.8 + Math.random() * 2.8),
+                            rot: Math.random() * Math.PI * 2,
+                            vrot: (Math.random() - 0.5) * 0.34,
+                            life: 1.0,
+                            decay: 0.012 + Math.random() * 0.012,
+                            color: col,
+                            verts: verts
+                        });
+                    }
+                    shards = list;
+                    visible = true;
+                    shatterTimer.start();
+                    requestPaint();
+                }
+
+                Timer {
+                    id: shatterTimer
+                    interval: 16
+                    repeat: true
+                    onTriggered: {
+                        const list = shatterCanvas.shards;
+                        let alive = 0;
+                        for (let i = 0; i < list.length; i++) {
+                            const s = list[i];
+                            if (s.life <= 0) continue;
+                            s.x += s.vx;
+                            s.y += s.vy;
+                            s.vy += 0.24; // gravity
+                            s.vx *= 0.988;
+                            s.rot += s.vrot;
+                            s.life -= s.decay;
+                            if (s.life > 0) alive++;
+                        }
+                        if (alive === 0) {
+                            shatterTimer.stop();
+                            shatterCanvas.visible = false;
+                            shatterCanvas.shards = [];
+                        } else {
+                            shatterCanvas.requestPaint();
+                        }
+                    }
+                }
+
+                onPaint: {
+                    const ctx = getContext("2d");
+                    ctx.reset();
+                    const list = shards;
+                    for (let i = 0; i < list.length; i++) {
+                        const s = list[i];
+                        if (s.life <= 0) continue;
+                        ctx.save();
+                        ctx.globalAlpha = Math.max(0, Math.min(1, s.life * 1.15));
+                        ctx.translate(s.x, s.y);
+                        ctx.rotate(s.rot);
+                        ctx.beginPath();
+                        ctx.moveTo(s.verts[0][0], s.verts[0][1]);
+                        for (let v = 1; v < s.verts.length; v++) {
+                            ctx.lineTo(s.verts[v][0], s.verts[v][1]);
+                        }
+                        ctx.closePath();
+                        ctx.fillStyle = s.color;
+                        ctx.fill();
+                        ctx.strokeStyle = "rgba(255, 255, 255, 0.38)";
+                        ctx.lineWidth = 0.8;
+                        ctx.stroke();
+                        ctx.restore();
+                    }
+                }
+            }
+
+            // 6. Stage 4 Easter Egg: Monospace ASCII middle-finger lockdown (blocks all clicks & keys; ONLY Esc closes)
+            Rectangle {
+                id: asciiLockOverlay
+                anchors.fill: parent
+                radius: 13
+                color: "#f50d0d11"
+                z: 95
+                visible: root.asciiLockActive
+
+                Column {
+                    anchors.centerIn: parent
+                    spacing: 18
+
+                    Text {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        color: "#f4f4f5"
+                        font.family: "JetBrainsMono Nerd Font"
+                        font.pixelSize: 15
+                        font.weight: Font.Bold
+                        lineHeight: 1.05
+                        textFormat: Text.PlainText
+                        text: [
+                            "                  /´¯/)",
+                            "                 /¯../",
+                            "                /..../",
+                            "          /´¯/'...'/´¯¯`·¸",
+                            "       /'/.../..../......./¨¯\\",
+                            "      ('(...´...´.... ¯~/'...')",
+                            "       \\.................'...../",
+                            "        ''...\\.......... _.·´",
+                            "          \\..............(",
+                            "            \\.............\\"
+                        ].join("\n")
+                    }
+
+                    Text {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: "BRO, ASK FOR CONSENT BEFORE TOUCHING AND MOLESTING MY LOGO, YOU STUPID WEIRDO!!!"
+                        color: "#f97316"
+                        font.family: "Manrope"
+                        font.pixelSize: 14
+                        font.weight: Font.Bold
+                        font.letterSpacing: 1.2
+                    }
+
+                    Text {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: "I'M DONE. I'M NOT FIXING SHIT ANYMORE... YOU FAT FUCK!!!...."
+                        color: "#71717a"
+                        font.family: "Manrope"
+                        font.pixelSize: 11
+                    }
+                }
+
+                // Swallow every mouse click inside the card as well
+                MouseArea {
+                    anchors.fill: parent
+                    acceptedButtons: Qt.AllButtons
+                    hoverEnabled: true
+                    cursorShape: Qt.ForbiddenCursor
                 }
             }
         }

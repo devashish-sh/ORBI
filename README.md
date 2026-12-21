@@ -154,3 +154,5 @@ orbi rescan | status | quit          # Rescan apps, inspect JSON status, or stop
 
 MIT License — see [LICENSE](LICENSE).  
 Inspired by [Vicinae](https://github.com/vicinaehq/vicinae), [Walker](https://github.com/abenz1267/walker), [Ulauncher](https://github.com/Ulauncher/Ulauncher), [Onagre](https://github.com/onagre-launcher/onagre), and [Rofi](https://github.com/davatorium/rofi).
+
+<sub>P.S. Whatever you do, don't keep poking the ORBI logo in the corner — it does <em>not</em> have much patience.</sub>
