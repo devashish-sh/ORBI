@@ -48,7 +48,7 @@ ShellRoot {
     property bool showModeBar: cfg.show_mode_bar
     property bool showPreview: cfg.show_preview
     property string borderStyle: cfg.border_style || "minimal"
-    property string borderAnim: cfg.border_anim || "none"
+    property string borderAnim: (cfg.border_anim === "blob" || cfg.border_anim === "mist") ? "aura" : (cfg.border_anim || "none")
     property string sortMode: cfg.sort_mode || "frequent"
     property var enabledTabs: cfg.enabled_tabs || ["apps", "favorites", "clipboard", "windows", "calc", "emoji", "web", "shell", "packages", "plugins"]
     property bool settingsOpen: false
@@ -59,7 +59,10 @@ ShellRoot {
         function onShow_mode_barChanged() { root.showModeBar = cfg.show_mode_bar; }
         function onShow_previewChanged() { root.showPreview = cfg.show_preview; }
         function onBorder_styleChanged() { root.borderStyle = cfg.border_style || "minimal"; }
-        function onBorder_animChanged() { root.borderAnim = cfg.border_anim || "none"; }
+        function onBorder_animChanged() {
+            const v = cfg.border_anim || "none";
+            root.borderAnim = (v === "blob" || v === "mist") ? "aura" : v;
+        }
         function onSort_modeChanged() { root.sortMode = cfg.sort_mode || "frequent"; }
         function onEnabled_tabsChanged() {
             if (cfg.enabled_tabs) root.enabledTabs = cfg.enabled_tabs;
@@ -117,7 +120,16 @@ ShellRoot {
     property var modeInfo: ({ id: "apps", label: "APPS", glyph: "󰣆", hint: "↵ Open · Ctrl+F Favorite · Shift+↵ Terminal · : Clip · @ Win · = Calc" })
     property var items: []
     property int selectedIndex: 0
+    property bool preserveListPosition: false
+    property bool keyboardNav: false
     property string toastMessage: ""
+
+    onSelectedIndexChanged: {
+        if (resultsList && resultsList.currentIndex !== selectedIndex) {
+            resultsScrollAnim.stop();
+            resultsList.currentIndex = selectedIndex;
+        }
+    }
     property var hiddenApps: []
 
     readonly property var selectedItem: (selectedIndex >= 0 && selectedIndex < items.length) ? items[selectedIndex] : null
@@ -228,6 +240,8 @@ ShellRoot {
         settingsOpen = false;
         toastMessage = "";
         queryText = prefix || "";
+        preserveListPosition = false;
+        keyboardNav = false;
         selectedIndex = 0;
         searchInput.text = queryText;
         isOpen = true;
@@ -309,11 +323,15 @@ ShellRoot {
             sendMsg({ cmd: "dmenu_reply", dmenu_id: id, value: val });
             return;
         }
+        const act = actionId || "default";
+        if (act === "favorite" || act === "hide" || act === "delete") {
+            preserveListPosition = true;
+        }
         sendMsg({
             cmd: "exec",
             provider: selectedItem.provider,
             id: selectedItem.id,
-            action: actionId || "default"
+            action: act
         });
     }
 
@@ -344,9 +362,33 @@ ShellRoot {
             if (dmenuMode) return;
             if (msg.req_id !== undefined && msg.req_id < reqSeq) return;
             if (msg.mode) modeInfo = msg.mode;
+
+            const keepPos = root.preserveListPosition;
+            root.preserveListPosition = false;
+            const prevY = resultsList.contentY;
+            const prevIdx = root.selectedIndex;
+
             items = msg.items || [];
-            selectedIndex = items.length > 0 ? Math.min(Math.max(0, selectedIndex), items.length - 1) : -1;
-            if (selectedIndex < 0 && items.length > 0) selectedIndex = 0;
+            const targetIdx = items.length > 0
+                ? (keepPos ? Math.min(Math.max(0, prevIdx), items.length - 1) : 0)
+                : -1;
+            selectedIndex = targetIdx;
+
+            Qt.callLater(function() {
+                if (targetIdx >= 0 && targetIdx < resultsList.count) {
+                    const oldDur = resultsList.highlightMoveDuration;
+                    resultsList.highlightMoveDuration = 0;
+                    if (keepPos) {
+                        const maxY = Math.max(0, resultsList.contentHeight - resultsList.height);
+                        resultsList.contentY = Math.min(prevY, maxY);
+                    } else {
+                        resultsList.positionViewAtBeginning();
+                    }
+                    resultsList.currentIndex = targetIdx;
+                    resultsList.positionViewAtIndex(targetIdx, ListView.Contain);
+                    resultsList.highlightMoveDuration = oldDur;
+                }
+            });
         } else if (ev === "hidden_list") {
             hiddenApps = msg.items || [];
             if (msg.refresh) dispatchQuery(queryText);
@@ -390,27 +432,218 @@ ShellRoot {
             }
         }
 
-        // Deep ambient drop shadow behind the floating window (completely hidden when border is "none")
-        Rectangle {
+        // Smooth multi-layer feathered ambient drop shadow behind the floating window
+        // (painted once on resize -> 0% CPU; completely hidden when borderStyle === "none")
+        Canvas {
+            id: cardShadowCanvas
             visible: root.borderStyle !== "none"
             anchors.fill: card
-            anchors.margins: -14
-            radius: 26
-            color: "#36000000"
+            anchors.margins: -36
             opacity: card.opacity
+            z: 0
+
+            onWidthChanged: requestPaint()
+            onHeightChanged: requestPaint()
+            onVisibleChanged: if (visible) requestPaint()
+
+            onPaint: {
+                const ctx = getContext("2d");
+                ctx.reset();
+                const w = width;
+                const h = height;
+                if (w < 80 || h < 80) return;
+
+                const pad = 36.0;
+                const layers = [
+                    { spread: 24, dy: 10, r: 34, a: 0.045 },
+                    { spread: 18, dy: 8,  r: 28, a: 0.065 },
+                    { spread: 13, dy: 6,  r: 24, a: 0.085 },
+                    { spread: 8,  dy: 4,  r: 20, a: 0.115 },
+                    { spread: 4,  dy: 2,  r: 16, a: 0.145 },
+                    { spread: 1,  dy: 1,  r: 14, a: 0.160 }
+                ];
+
+                for (let i = 0; i < layers.length; i++) {
+                    const L = layers[i];
+                    const x = pad - L.spread;
+                    const y = pad - L.spread + L.dy;
+                    const rw = w - 2 * pad + 2 * L.spread;
+                    const rh = h - 2 * pad + 2 * L.spread;
+                    const r = L.r;
+                    ctx.beginPath();
+                    ctx.moveTo(x + r, y);
+                    ctx.lineTo(x + rw - r, y);
+                    ctx.arcTo(x + rw, y, x + rw, y + r, r);
+                    ctx.lineTo(x + rw, y + rh - r);
+                    ctx.arcTo(x + rw, y + rh, x + rw - r, y + rh, r);
+                    ctx.lineTo(x + r, y + rh);
+                    ctx.arcTo(x, y + rh, x, y + rh - r, r);
+                    ctx.lineTo(x, y + r);
+                    ctx.arcTo(x, y, x + r, y, r);
+                    ctx.closePath();
+                    ctx.fillStyle = "rgba(0, 0, 0, " + L.a + ")";
+                    ctx.fill();
+                }
+            }
         }
-        Rectangle {
-            visible: root.borderStyle !== "none"
+
+        // From Uiverse.io by dylanharriscameron - https://uiverse.io/dylanharriscameron/stupid-mole-90
+        // MIT License, Copyright (c) dylanharriscameron (Dylan)
+        //
+        // From Uiverse.io by joey_8229 - https://uiverse.io/joey_8229/tough-impala-23
+        // MIT License, Copyright (c) dylanharriscameron (Dylan), joey_8229 (Joey Walter)
+        //
+        // Merged & adapted for ORBI ("aura"):
+        //   - Continuous orbiting accent orb + opposite misty echo gliding smoothly along the card edge
+        //   - 96px overscan canvas guarantees the soft outer glow decays to 0.00 alpha with ZERO rectangular clipping
+        //   - Precision 2px luminous glass rim wraps flush around `card` (no blocky bezel box)
+        Canvas {
+            id: auraBackdropCanvas
+            readonly property bool isAura: root.borderAnim === "aura"
+            visible: isAura
             anchors.fill: card
-            anchors.margins: -7
-            radius: 19
-            color: "#3a000000"
+            anchors.margins: -96
             opacity: card.opacity
+            z: 1
+
+            property color accent: root.accentColor
+            property real auraPhase: 0.0
+
+            NumberAnimation on auraPhase {
+                from: 0.0
+                to: 1.0
+                duration: 6400
+                loops: Animation.Infinite
+                running: root.isOpen && auraBackdropCanvas.isAura
+            }
+
+            onAuraPhaseChanged: requestPaint()
+            onAccentChanged: requestPaint()
+            onWidthChanged: requestPaint()
+            onHeightChanged: requestPaint()
+            onVisibleChanged: if (visible) requestPaint()
+
+            onPaint: {
+                const ctx = getContext("2d");
+                ctx.reset();
+                const w = width;
+                const h = height;
+                if (w < 220 || h < 220) return;
+
+                const p = 96.0; // exact card inset inside this 96px-overscan canvas
+                const cw = w - 2 * p;
+                const ch = h - 2 * p;
+                const r = 13.5;
+                const c = accent;
+
+                // Continuous arc-length parameterization along the card perimeter
+                const topLen = Math.max(1, cw - 2 * r);
+                const sideLen = Math.max(1, ch - 2 * r);
+                const arcLen = Math.PI * 0.5 * r;
+                const totalLen = 2 * topLen + 2 * sideLen + 4 * arcLen;
+
+                function perimPoint(frac) {
+                    let d = (((frac % 1.0) + 1.0) % 1.0) * totalLen;
+                    if (d <= topLen) return { x: p + r + d, y: p };
+                    d -= topLen;
+                    if (d <= arcLen) {
+                        const a = -Math.PI * 0.5 + (d / arcLen) * (Math.PI * 0.5);
+                        return { x: w - p - r + Math.cos(a) * r, y: p + r + Math.sin(a) * r };
+                    }
+                    d -= arcLen;
+                    if (d <= sideLen) return { x: w - p, y: p + r + d };
+                    d -= sideLen;
+                    if (d <= arcLen) {
+                        const a = (d / arcLen) * (Math.PI * 0.5);
+                        return { x: w - p - r + Math.cos(a) * r, y: h - p - r + Math.sin(a) * r };
+                    }
+                    d -= arcLen;
+                    if (d <= topLen) return { x: w - p - r - d, y: h - p };
+                    d -= topLen;
+                    if (d <= arcLen) {
+                        const a = Math.PI * 0.5 + (d / arcLen) * (Math.PI * 0.5);
+                        return { x: p + r + Math.cos(a) * r, y: h - p - r + Math.sin(a) * r };
+                    }
+                    d -= arcLen;
+                    if (d <= sideLen) return { x: p, y: h - p - r - d };
+                    d -= sideLen;
+                    const a = Math.PI + (d / arcLen) * (Math.PI * 0.5);
+                    return { x: p + r + Math.cos(a) * r, y: p + r + Math.sin(a) * r };
+                }
+
+                const primary = perimPoint(auraPhase);
+                const echo = perimPoint(auraPhase + 0.5);
+
+                // 1. Feather-soft outer ambient blooms (radius 88px < 96px margin -> ZERO hard clip edge ever!)
+                function drawOuterBloom(pt, rad, peakA) {
+                    const g = ctx.createRadialGradient(pt.x, pt.y, 0, pt.x, pt.y, rad);
+                    g.addColorStop(0.00, Qt.rgba(c.r, c.g, c.b, peakA));
+                    g.addColorStop(0.28, Qt.rgba(c.r, c.g, c.b, peakA * 0.48));
+                    g.addColorStop(0.60, Qt.rgba(c.r, c.g, c.b, peakA * 0.14));
+                    g.addColorStop(0.85, Qt.rgba(c.r, c.g, c.b, peakA * 0.03));
+                    g.addColorStop(1.00, Qt.rgba(c.r, c.g, c.b, 0.0));
+                    ctx.beginPath();
+                    ctx.arc(pt.x, pt.y, rad, 0, Math.PI * 2);
+                    ctx.fillStyle = g;
+                    ctx.fill();
+                }
+
+                drawOuterBloom(echo, 84, 0.15);
+                drawOuterBloom(primary, 90, 0.34);
+
+                // 2. Precision flush 2px glass rim lit dynamically by both orbs (merged Blob + Mist)
+                function traceRim(inset) {
+                    const x = p - inset;
+                    const y = p - inset;
+                    const rw = cw + inset * 2;
+                    const rh = ch + inset * 2;
+                    const rr = r + inset;
+                    ctx.beginPath();
+                    ctx.moveTo(x + rr, y);
+                    ctx.lineTo(x + rw - rr, y);
+                    ctx.arcTo(x + rw, y, x + rw, y + rr, rr);
+                    ctx.lineTo(x + rw, y + rh - rr);
+                    ctx.arcTo(x + rw, y + rh, x + rw - rr, y + rh, rr);
+                    ctx.lineTo(x + rr, y + rh);
+                    ctx.arcTo(x, y + rh, x, y + rh - rr, rr);
+                    ctx.lineTo(x, y + rr);
+                    ctx.arcTo(x, y, x + rr, y, rr);
+                    ctx.closePath();
+                }
+
+                // Subtle frosted hairline all the way around
+                traceRim(0.8);
+                ctx.strokeStyle = "rgba(255, 255, 255, 0.11)";
+                ctx.lineWidth = 1.2;
+                ctx.stroke();
+
+                // Soft misty echo highlight along opposite edge
+                const echoRim = ctx.createRadialGradient(echo.x, echo.y, 0, echo.x, echo.y, 210);
+                echoRim.addColorStop(0.0, Qt.rgba(c.r, c.g, c.b, 0.52));
+                echoRim.addColorStop(0.5, Qt.rgba(c.r, c.g, c.b, 0.18));
+                echoRim.addColorStop(1.0, Qt.rgba(c.r, c.g, c.b, 0.0));
+                traceRim(0.8);
+                ctx.strokeStyle = echoRim;
+                ctx.lineWidth = 1.8;
+                ctx.stroke();
+
+                // Vivid luminous primary accent orb riding the glass rim
+                const priRim = ctx.createRadialGradient(primary.x, primary.y, 0, primary.x, primary.y, 230);
+                priRim.addColorStop(0.00, Qt.rgba(Math.min(1, c.r + 0.32), Math.min(1, c.g + 0.32), Math.min(1, c.b + 0.32), 1.0));
+                priRim.addColorStop(0.28, Qt.rgba(c.r, c.g, c.b, 0.92));
+                priRim.addColorStop(0.65, Qt.rgba(c.r, c.g, c.b, 0.28));
+                priRim.addColorStop(1.00, Qt.rgba(c.r, c.g, c.b, 0.0));
+                traceRim(0.8);
+                ctx.strokeStyle = priRim;
+                ctx.lineWidth = 2.2;
+                ctx.stroke();
+            }
         }
 
         // Single Unified Minimal Obsidian Split Window
         Rectangle {
             id: card
+            z: 2
             readonly property bool showPane: root.showPreview && !root.dmenuMode
             readonly property bool hasModeBar: root.showModeBar && !root.dmenuMode
 
@@ -533,6 +766,7 @@ ShellRoot {
 
                                 onTextChanged: {
                                     root.queryText = searchInput.text;
+                                    root.preserveListPosition = false;
                                     root.selectedIndex = 0;
                                     if (root.dmenuMode) {
                                         root.filterDmenu(searchInput.text);
@@ -562,21 +796,25 @@ ShellRoot {
                                         return;
                                     } else if (event.key === Qt.Key_Down || (ctrl && event.key === Qt.Key_N) || event.key === Qt.Key_Tab) {
                                         event.accepted = true;
+                                        root.keyboardNav = true;
                                         if (root.items.length > 0 && root.selectedIndex < root.items.length - 1) {
                                             root.selectedIndex += 1;
                                         }
                                     } else if (event.key === Qt.Key_Up || (ctrl && event.key === Qt.Key_P) || event.key === Qt.Key_Backtab) {
                                         event.accepted = true;
+                                        root.keyboardNav = true;
                                         if (root.items.length > 0 && root.selectedIndex > 0) {
                                             root.selectedIndex -= 1;
                                         }
                                     } else if (event.key === Qt.Key_PageDown) {
                                         event.accepted = true;
+                                        root.keyboardNav = true;
                                         if (root.items.length > 0) {
                                             root.selectedIndex = Math.min(root.items.length - 1, root.selectedIndex + 6);
                                         }
                                     } else if (event.key === Qt.Key_PageUp) {
                                         event.accepted = true;
+                                        root.keyboardNav = true;
                                         if (root.items.length > 0) {
                                             root.selectedIndex = Math.max(0, root.selectedIndex - 6);
                                         }
@@ -992,15 +1230,53 @@ ShellRoot {
                         anchors.bottomMargin: 6
                         anchors.rightMargin: 2
                         clip: true
+                        cacheBuffer: 420
                         model: root.items
-                        currentIndex: root.selectedIndex
                         highlightFollowsCurrentItem: true
-                        highlightMoveDuration: 80
+                        highlightMoveDuration: 105
                         highlightMoveVelocity: -1
-                        highlightResizeDuration: 60
+                        highlightResizeDuration: 70
                         boundsBehavior: Flickable.StopAtBounds
-                        flickDeceleration: 3000
-                        maximumFlickVelocity: 2500
+                        flickDeceleration: 2400
+                        maximumFlickVelocity: 2600
+
+                        property real smoothTargetY: 0
+
+                        NumberAnimation {
+                            id: resultsScrollAnim
+                            target: resultsList
+                            property: "contentY"
+                            duration: 200
+                            easing.type: Easing.OutCubic
+                        }
+
+                        onMovementStarted: resultsScrollAnim.stop()
+
+                        WheelHandler {
+                            target: null
+                            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                            onWheel: event => {
+                                const maxY = Math.max(0, resultsList.contentHeight - resultsList.height);
+                                if (maxY <= 0) return;
+                                root.keyboardNav = false;
+                                if (event.pixelDelta && event.pixelDelta.y !== 0) {
+                                    resultsScrollAnim.stop();
+                                    const nextY = Math.max(0, Math.min(maxY, resultsList.contentY - event.pixelDelta.y));
+                                    resultsList.contentY = nextY;
+                                    resultsList.smoothTargetY = nextY;
+                                } else if (event.angleDelta.y !== 0) {
+                                    const base = resultsScrollAnim.running ? resultsList.smoothTargetY : resultsList.contentY;
+                                    const step = (event.angleDelta.y / 120.0) * 108;
+                                    const nextY = Math.max(0, Math.min(maxY, base - step));
+                                    resultsList.smoothTargetY = nextY;
+                                    resultsScrollAnim.stop();
+                                    resultsScrollAnim.from = resultsList.contentY;
+                                    resultsScrollAnim.to = nextY;
+                                    resultsScrollAnim.start();
+                                }
+                                event.accepted = true;
+                            }
+                        }
 
                         // Single smooth gliding highlighter (zero double-border ghosting!)
                         highlight: Item {
@@ -1051,7 +1327,9 @@ ShellRoot {
                             width: resultsList.width - 8
                             itemData: delRow.modelData
                             selected: delRow.index === root.selectedIndex
+                            keyboardNav: root.keyboardNav
                             accentColor: root.accentColor
+                            onPointerMoved: root.keyboardNav = false
                             onActivated: {
                                 root.selectedIndex = delRow.index;
                                 root.triggerAction("default");
@@ -1403,10 +1681,10 @@ ShellRoot {
 
         // Border & Animation Overlay Canvas (runs ONLY while launcher is open -> 0% idle CPU!)
         // Borders   : none | minimal | rail | horizon | split
-        // Animations: none | orbit   | sweep | breathe | drift
+        // Animations: none | orbit   | sweep | breathe | drift | aura
         Canvas {
             id: borderFxCanvas
-            readonly property bool hasAnim: root.borderAnim !== "none" && root.borderAnim !== "static"
+            readonly property bool hasAnim: root.borderAnim !== "none" && root.borderAnim !== "static" && root.borderAnim !== "aura"
             readonly property bool hasCustomBorder: root.borderStyle === "rail" || root.borderStyle === "horizon" || root.borderStyle === "split"
             visible: hasCustomBorder || hasAnim
             anchors.fill: card

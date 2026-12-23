@@ -117,7 +117,7 @@ Most options can be changed live inside **`󰒓` Settings** — or edit `~/.conf
 - **`terminal`**: `"auto"` automatically detects `kitty`, `foot`, `alacritty`, `ghostty`, `wezterm`, `konsole`, or `$TERMINAL`.
 - **`accent_color`**: Any hex color (`"#7baa4a"`, `"#f97316"`, `"#1793d1"`, `"#89b4fa"`).
 - **`border_style`**: `"none"`, `"minimal"`, `"rail"`, `"horizon"`, or `"split"`.
-- **`border_anim`**: `"none"`, `"orbit"`, `"sweep"`, `"breathe"`, or `"drift"`.
+- **`border_anim`**: `"none"`, `"orbit"`, `"sweep"`, `"breathe"`, `"drift"`, or `"aura"`.
 
 ---
 

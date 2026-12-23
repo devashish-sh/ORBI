@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Controls
 
 // Sleek in-card Settings overlay for ORBI:
 //   - Toggle Mode Tabs Bar on/off
@@ -73,15 +74,70 @@ Rectangle {
         MouseArea { anchors.fill: parent }
 
         Flickable {
+            id: settingsFlick
             anchors.fill: parent
             anchors.margins: 18
-            contentWidth: width
+            anchors.rightMargin: 12
+            contentWidth: width - 8
             contentHeight: contentCol.implicitHeight
             clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            flickDeceleration: 2400
+            maximumFlickVelocity: 2600
+
+            property real smoothTargetY: 0
+
+            NumberAnimation {
+                id: settingsScrollAnim
+                target: settingsFlick
+                property: "contentY"
+                duration: 210
+                easing.type: Easing.OutCubic
+            }
+
+            onMovementStarted: settingsScrollAnim.stop()
+
+            WheelHandler {
+                target: null
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                onWheel: event => {
+                    const maxY = Math.max(0, settingsFlick.contentHeight - settingsFlick.height);
+                    if (maxY <= 0) return;
+                    if (event.pixelDelta && event.pixelDelta.y !== 0) {
+                        settingsScrollAnim.stop();
+                        const nextY = Math.max(0, Math.min(maxY, settingsFlick.contentY - event.pixelDelta.y));
+                        settingsFlick.contentY = nextY;
+                        settingsFlick.smoothTargetY = nextY;
+                    } else if (event.angleDelta.y !== 0) {
+                        const base = settingsScrollAnim.running ? settingsFlick.smoothTargetY : settingsFlick.contentY;
+                        const step = (event.angleDelta.y / 120.0) * 112;
+                        const nextY = Math.max(0, Math.min(maxY, base - step));
+                        settingsFlick.smoothTargetY = nextY;
+                        settingsScrollAnim.stop();
+                        settingsScrollAnim.from = settingsFlick.contentY;
+                        settingsScrollAnim.to = nextY;
+                        settingsScrollAnim.start();
+                    }
+                    event.accepted = true;
+                }
+            }
+
+            ScrollBar.vertical: ScrollBar {
+                id: settingsVBar
+                policy: ScrollBar.AsNeeded
+                width: 6
+                contentItem: Rectangle {
+                    implicitWidth: 4
+                    radius: 2
+                    color: (settingsVBar.pressed || settingsVBar.hovered) ? overlay.accentColor : "#3a3a42"
+                    Behavior on color { ColorAnimation { duration: 120 } }
+                }
+                background: Rectangle { color: "transparent" }
+            }
 
             Column {
                 id: contentCol
-                width: parent.width
+                width: settingsFlick.contentWidth
                 spacing: 14
 
                 // Header
@@ -311,7 +367,7 @@ Rectangle {
                     }
                 }
 
-                // Section 3: Border Animations (None / Orbit / Sweep / ECG / Sonar)
+                // Section 3: Border Animations (None / Orbit / Sweep / Breathe / Drift / Aura)
                 Column {
                     width: parent.width
                     spacing: 6
@@ -335,14 +391,15 @@ Rectangle {
                                 { id: "orbit",   lbl: "Orbit" },
                                 { id: "sweep",   lbl: "Sweep" },
                                 { id: "breathe", lbl: "Breathe" },
-                                { id: "drift",   lbl: "Drift" }
+                                { id: "drift",   lbl: "Drift" },
+                                { id: "aura",    lbl: "Aura" }
                             ]
 
                             Rectangle {
                                 id: abtn
                                 required property var modelData
                                 readonly property bool active: overlay.borderAnim === abtn.modelData.id
-                                width: Math.floor((parent.width - 24) / 5)
+                                width: Math.floor((parent.width - 30) / 6)
                                 height: 28
                                 radius: 7
                                 color: abtn.active

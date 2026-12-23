@@ -10,9 +10,11 @@ Item {
 
     property var itemData: ({})
     property bool selected: false
+    property bool keyboardNav: false
     property color accentColor: "#6e8b23"
 
     signal activated()
+    signal pointerMoved()
 
     readonly property bool hasSub: Boolean(rowRoot.itemData.subtitle && rowRoot.itemData.subtitle.length > 0)
     height: rowRoot.hasSub ? 52 : 42
@@ -25,7 +27,7 @@ Item {
         anchors.topMargin: 2
         anchors.bottomMargin: 2
         radius: 8
-        color: (!rowRoot.selected && ma.containsMouse) ? "#0dffffff" : "transparent"
+        color: (!rowRoot.selected && !rowRoot.keyboardNav && ma.containsMouse) ? "#0dffffff" : "transparent"
 
         Row {
             anchors.fill: parent
@@ -155,6 +157,7 @@ Item {
             anchors.fill: parent
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
+            onPositionChanged: rowRoot.pointerMoved()
             onClicked: rowRoot.activated()
         }
     }
