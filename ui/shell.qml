@@ -257,11 +257,9 @@ ShellRoot {
         if (cancelDmenu && dmenuMode && dmenuId) {
             sendMsg({ cmd: "dmenu_reply", dmenu_id: dmenuId, value: null });
         }
-        if (root.asciiLockActive) {
-            root.asciiLockActive = false;
-            brandBtn.shattered = false;
-            crackCanvas.requestPaint();
-        }
+        brandBtn.resetEasterEgg();
+        toastTimer.stop();
+        toastMessage = "";
         settingsOpen = false;
         isOpen = false;
         dmenuMode = false;
@@ -657,6 +655,21 @@ ShellRoot {
                             property bool shattered: false
                             property real shakeX: 0
                             property real shakeRot: 0
+
+                            function resetEasterEgg() {
+                                clickResetTimer.stop();
+                                reassembleTimer.stop();
+                                shakeAnim.stop();
+                                shatterTimer.stop();
+                                shatterCanvas.visible = false;
+                                shatterCanvas.shards = [];
+                                clickCount = 0;
+                                shatterCount = 0;
+                                shattered = false;
+                                shakeX = 0;
+                                root.asciiLockActive = false;
+                                crackCanvas.requestPaint();
+                            }
 
                             function triggerClick() {
                                 if (shattered) return;
