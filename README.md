@@ -8,6 +8,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/devashish-sh/ORBI/actions/workflows/ci.yml"><img src="https://github.com/devashish-sh/ORBI/actions/workflows/ci.yml/badge.svg" alt="ORBI CI" /></a>
   <img src="https://img.shields.io/badge/Platform-Hyprland%20%2F%20Wayland-1793d1?style=flat-square" alt="Hyprland and Wayland" />
   <img src="https://img.shields.io/badge/UI-Quickshell%20%2F%20Qt%20Quick-89b4fa?style=flat-square" alt="Quickshell and Qt Quick" />
   <img src="https://img.shields.io/badge/Backend-Python%203-f97316?style=flat-square" alt="Python 3" />
@@ -34,24 +35,22 @@ The project is under active development. Compatibility, security hardening, pack
 
 ## Screenshots & Demo
 
-> Replace the placeholders with real captures from a supported Hyprland session. Store screenshots in `assets/screenshots/` and videos in GitHub Releases or an external video host.
-
 ### Main launcher
 
 <p align="center">
-  <img src="assets/screenshots/orbi-main.svg" alt="ORBI main launcher screenshot — placeholder" width="90%" />
+  <img src="assets/screenshots/orbi-main.png" alt="ORBI main launcher with live preview and Aura border animation" width="90%" />
 </p>
 
 ### Live preview and search modes
 
 <p align="center">
-  <img src="assets/screenshots/orbi-preview.svg" alt="ORBI live preview screenshot — placeholder" width="90%" />
+  <img src="assets/screenshots/orbi-preview.png" alt="ORBI Arch package search with live preview panel" width="90%" />
 </p>
 
 ### Settings and visual styles
 
 <p align="center">
-  <img src="assets/screenshots/orbi-settings.svg" alt="ORBI settings screenshot — placeholder" width="90%" />
+  <img src="assets/screenshots/orbi-settings.png" alt="ORBI Settings panel with clipboard privacy controls, borders, and Aura animation" width="90%" />
 </p>
 
 ### Demo video
@@ -108,7 +107,7 @@ Examples:
 - Stores clipboard entries in a local SQLite database and image cache.
 - Supports search, preview, pinning, deletion, and clearing.
 
-**Privacy note:** clipboard monitoring is enabled by default in the example configuration. Copied text and images can contain credentials, private messages, tokens, or personal data. Entries are stored locally without application-level encryption in the current implementation. Review the privacy section and disable clipboard watching if this behavior is not acceptable.
+**Privacy note:** clipboard monitoring is **opt-in** (`"clipboard_watch": false` in `config.example.json`) and can be toggled live or cleared in one click inside **Settings**. Password-manager clipboard hints (`x-kde-passwordManagerHint`) are skipped automatically, unpinned items support TTL expiration (`clipboard_ttl_days`), and local SQLite/image cache files are locked to `0700` / `0600` owner-only permissions (without application-level encryption).
 
 ### Hyprland window switcher
 
@@ -240,7 +239,8 @@ The status command returns a small JSON response indicating daemon/UI connectivi
 | `Shift + Enter` | Run the selected item's alternate action (depends on mode) |
 | `Ctrl + F` | Favorite/unfavorite selected app |
 | `Ctrl + H` | Hide selected app |
-| `Delete` (Clipboard/Windows modes, with the cursor at the end) | Delete the selected clipboard item or close the selected window |
+| `Ctrl + D` / `Delete` (Clipboard & Windows modes only) | Delete the selected clipboard item or close the selected window |
+| `Ctrl + ,` | Open / close the Settings overlay |
 | `Alt + 1` … `Alt + 4` | Trigger additional app desktop-entry actions |
 | `Ctrl + L` | Clear the search field |
 | `Esc` | Close the launcher or dismiss settings |
@@ -270,7 +270,7 @@ orbi --dmenu -p "Select"
 
 ## Configuration
 
-The current daemon and QML UI read `config.json` from the repository checkout. The installer creates it from `config.example.json` if absent. Edit that file to adjust options.
+The daemon and QML UI resolve `$XDG_CONFIG_HOME/orbi/config.json` (defaulting to `~/.config/orbi/config.json`), falling back to `<checkout>/config.json` and `config.example.json`. Saved configs are written with `0600` owner-only permissions.
 
 Example:
 
@@ -287,7 +287,9 @@ Example:
   "sort_mode": "frequent",
   "show_mode_bar": true,
   "clipboard_max_items": 200,
-  "clipboard_watch": true
+  "clipboard_watch": false,
+  "clipboard_ttl_days": 7,
+  "plugins_enabled": true
 }
 ```
 
@@ -345,35 +347,32 @@ Plugins run with the same user permissions as ORBI. Only install plugins from so
 
 ORBI is a local desktop utility and does not need a cloud account. However, local execution and local storage still create security and privacy responsibilities.
 
-- **Clipboard data:** clipboard capture is enabled by default in the example configuration. Copied text and PNG images are written to a local SQLite database and image cache. Current code does not encrypt these records. Disable `clipboard_watch` if you do not want ORBI to retain clipboard contents.
+- **Clipboard data:** clipboard monitoring is opt-in by default (`"clipboard_watch": false`), skips password-manager clipboard hints, supports live pause/clear in Settings plus TTL expiration (`clipboard_ttl_days`), and enforces `0700` directory / `0600` file permissions on SQLite and cached PNGs. Records are not application-encrypted on disk.
 - **Shell mode:** commands are executed as your user. This is intended behavior, but it means a mistaken or malicious command can modify or delete your files.
-- **Plugins:** executable plugin files can run arbitrary code as your user. Review plugins before installation.
-- **Package actions:** install/remove actions launch pacman commands in a terminal and may request administrator authorization.
-- **Local socket:** the daemon creates a Unix socket with owner-only permissions. Keep your user session and home directory secure.
+- **Plugins:** executable plugin files can run arbitrary code as your user. ORBI refuses symlinks, world-writable scripts, and non-user-owned scripts, and plugins can be disabled via `"plugins_enabled": false`. Review plugins before installation.
+- **Package actions:** package names are strictly validated against Arch ALPM rules and quoted with `--` before launching terminal commands; install/remove operations still require your normal system authorization (`sudo`).
+- **Calculator safety:** expressions are parsed via a restricted AST with length, nesting depth, node-count, factorial, bit-shift, and integer bit-length limits.
+- **Local socket:** the daemon binds `$XDG_RUNTIME_DIR/orbi.sock` (or a verified `0700` per-user `/tmp/orbi-<uid>/orbi.sock` fallback) with `0600` owner-only permissions.
 - **Application launching:** desktop-entry launch commands originate from installed application metadata. Only install software you trust.
-- **No security certification:** ORBI has not undergone an independent security audit. Do not treat it as hardened software for managed, shared, or high-security environments.
+- **No third-party security certification:** ORBI includes an automated unit/security test suite and GitHub Actions CI, but has not undergone an independent external audit.
 
 ---
 
 ## Known limitations
 
 - Hyprland and Quickshell are required by the current installer and UI.
-- Arch package search depends on local pacman sync databases. The current implementation does not perform a dedicated AUR query.
-- Configuration is stored in the cloned repository checkout. Moving the checkout after installation breaks the symlinks.
-- Clipboard data is stored locally without application-level encryption.
-- The repository does not currently include a test suite, automated CI workflow, formal release artifacts, or independent compatibility results.
-- **Keyboard safety bug:** `Ctrl+D` currently dispatches a generic `delete` action in every mode. Providers that do not implement delete may fall through to their default action; in Shell or Packages mode this can execute a command or start a package operation. Avoid `Ctrl+D` until this is fixed. Use the contextual `Delete` key only in Clipboard/Windows mode.
-- Performance claims such as a specific open latency or zero idle CPU should be treated as unverified until reproducible benchmark results are published.
+- Arch package search queries local `pacman -Ss` sync databases rather than performing a dedicated remote AUR query.
+- Clipboard history is stored locally with `0600` permissions rather than application-level encryption.
+- Performance metrics depend on hardware and desktop state and should be measured locally rather than assumed.
 
 ## Roadmap
 
-- [ ] Move configuration into the XDG config directory and data/cache into XDG-compliant locations.
-- [ ] Make clipboard capture opt-in, add a pause control, and document deletion/retention behavior.
-- [ ] Harden package operations and validate IDs before constructing commands.
-- [ ] Add automated unit tests for providers, daemon protocol, and SQLite state.
-- [ ] Add CI checks for Python syntax, QML loading, and shell scripts.
-- [ ] Add structured logs, daemon lifecycle checks, and clean socket recovery.
-- [ ] Validate on clean Arch + Hyprland installations and publish reproducible test results.
+- [x] Move configuration into the XDG config directory (`~/.config/orbi/config.json`) and lock data/cache to `0700` / `0600`.
+- [x] Make clipboard capture opt-in, add live toggle/clear controls in Settings, skip password-manager hints, and support TTL expiration.
+- [x] Fix `Ctrl+D` routing and enforce strict backend action allowlists across every provider.
+- [x] Harden calculator limits, package name validation/quoting, plugin ownership checks, and per-user fallback socket directory.
+- [x] Add automated unit/security/daemon tests (`tests/`) and GitHub Actions CI (`.github/workflows/ci.yml`).
+- [ ] Validate on clean Arch + Hyprland installations and publish reproducible benchmark results.
 - [ ] Add tagged releases, version numbers, checksums, and rollback instructions.
 - [ ] Expand platform support only after testing other compositors/distributions.
 

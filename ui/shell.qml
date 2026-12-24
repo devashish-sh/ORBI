@@ -185,7 +185,7 @@ ShellRoot {
 
     Timer {
         id: queryDebounce
-        interval: 20
+        interval: (root.queryText.toLowerCase().startsWith("p:") || root.queryText.startsWith(";")) ? 180 : 20
         repeat: false
         onTriggered: root.dispatchQuery(root.queryText)
     }
@@ -806,6 +806,12 @@ ShellRoot {
                                         }
                                     } else if (root.asciiLockActive) {
                                         event.accepted = true;
+                                        return;
+                                    } else if (ctrl && event.key === Qt.Key_Comma && !root.dmenuMode) {
+                                        event.accepted = true;
+                                        root.settingsOpen = !root.settingsOpen;
+                                        if (root.settingsOpen) root.sendMsg({ cmd: "list_hidden" });
+                                        else searchInput.forceActiveFocus();
                                         return;
                                     } else if (root.settingsOpen) {
                                         return;
