@@ -196,9 +196,9 @@ chmod +x install.sh
 ./install.sh
 ```
 
-The current installer creates symlinks for the CLI and Quickshell UI, installs the icon/desktop entry, and creates `config.json` in the cloned repository directory from `config.example.json` if it does not already exist.
+The installer creates symlinks for the CLI and Quickshell UI, installs the icon/desktop entry, and initializes your user configuration at `${XDG_CONFIG_HOME:-~/.config}/orbi/config.json` (`0700` directory, `0600` file) from `config.example.json` if it does not already exist.
 
-**Important:** keep the cloned repository in a stable location. The installed CLI and Quickshell UI are symlinks into that checkout; moving or deleting the checkout will break the installation. The configuration file is also currently stored in the repository checkout, not in `~/.config/orbi/`.
+**Important:** keep the cloned repository in a stable location, as the installed CLI and Quickshell UI are symlinks into that checkout. User configuration lives separately in `~/.config/orbi/config.json` and is shared identically by the installer, CLI, daemon, and QML UI.
 
 ### 4. Add keybindings to Hyprland
 
@@ -231,19 +231,18 @@ The status command returns a small JSON response indicating daemon/UI connectivi
 
 ### Keyboard controls
 
-| Key | Action |
-|---|---|
-| `↑` / `↓`, `Tab` / `Shift+Tab` | Navigate results |
-| `Page Up` / `Page Down` | Move through result list |
-| `Enter` | Run the selected item's default action |
-| `Shift + Enter` | Run the selected item's alternate action (depends on mode) |
-| `Ctrl + F` | Favorite/unfavorite selected app |
-| `Ctrl + H` | Hide selected app |
-| `Ctrl + D` / `Delete` (Clipboard & Windows modes only) | Delete the selected clipboard item or close the selected window |
-| `Ctrl + ,` | Open / close the Settings overlay |
-| `Alt + 1` … `Alt + 4` | Trigger additional app desktop-entry actions |
-| `Ctrl + L` | Clear the search field |
-| `Esc` | Close the launcher or dismiss settings |
+All action shortcuts below can be viewed and rebound live inside **Settings → Keybindings** (saved to `~/.config/orbi/config.json`):
+
+| Key (Default) | Action | Customizable in Settings |
+|---|---|---|
+| `↑` / `↓` | Move selection up / down | Core navigation |
+| `Enter` | Open / run the selected item | Core navigation |
+| `Esc` | Close Settings or close ORBI | Core navigation |
+| `Ctrl + F` | Favorite / unfavorite selected app (Apps mode) | Yes |
+| `Ctrl + H` | Hide selected app (Apps mode) | Yes |
+| `Delete` | Delete clipboard item or close window (Clipboard & Windows modes only) | Yes |
+| `Ctrl + L` | Clear the search field | Yes |
+| `Ctrl + ,` | Open / close the Settings overlay | Yes |
 
 ### CLI commands
 
@@ -270,7 +269,7 @@ orbi --dmenu -p "Select"
 
 ## Configuration
 
-The daemon and QML UI resolve `$XDG_CONFIG_HOME/orbi/config.json` (defaulting to `~/.config/orbi/config.json`), falling back to `<checkout>/config.json` and `config.example.json`. Saved configs are written with `0600` owner-only permissions.
+The installer, CLI (`bin/orbi`), daemon (`orbid.py`), and QML UI (`shell.qml`) all resolve the same canonical XDG config path `${XDG_CONFIG_HOME:-~/.config}/orbi/config.json` (and the same `ORBI_SOCK_PATH` runtime socket). Config files are written with `0600` owner-only permissions.
 
 Example:
 
@@ -347,7 +346,7 @@ Plugins run with the same user permissions as ORBI. Only install plugins from so
 
 ORBI is a local desktop utility and does not need a cloud account. However, local execution and local storage still create security and privacy responsibilities.
 
-- **Clipboard data:** clipboard monitoring is opt-in by default (`"clipboard_watch": false`), skips password-manager clipboard hints, supports live pause/clear in Settings plus TTL expiration (`clipboard_ttl_days`), and enforces `0700` directory / `0600` file permissions on SQLite and cached PNGs. Records are not application-encrypted on disk.
+- **Clipboard data:** clipboard monitoring is opt-in by default (`"clipboard_watch": false`), checks Wayland MIME types fail-closed (skips saving if password-manager hints appear or if the MIME check fails/times out), supports live pause/clear in Settings plus TTL expiration (`clipboard_ttl_days`), and enforces `0700` directory / `0600` file permissions on SQLite and cached PNGs. Records are not application-encrypted on disk.
 - **Shell mode:** commands are executed as your user. This is intended behavior, but it means a mistaken or malicious command can modify or delete your files.
 - **Plugins:** executable plugin files can run arbitrary code as your user. ORBI refuses symlinks, world-writable scripts, and non-user-owned scripts, and plugins can be disabled via `"plugins_enabled": false`. Review plugins before installation.
 - **Package actions:** package names are strictly validated against Arch ALPM rules and quoted with `--` before launching terminal commands; install/remove operations still require your normal system authorization (`sudo`).

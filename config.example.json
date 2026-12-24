@@ -14,6 +14,13 @@
   "clipboard_watch": false,
   "clipboard_ttl_days": 7,
   "plugins_enabled": true,
+  "keybindings": {
+    "favorite": "Ctrl+F",
+    "hide": "Ctrl+H",
+    "delete": "Delete",
+    "clear": "Ctrl+L",
+    "settings": "Ctrl+,"
+  },
   "default_web_engine": "https://www.google.com/search?q={query}",
   "web_bangs": {
     "g":   { "name": "Google",     "url": "https://www.google.com/search?q={query}" },

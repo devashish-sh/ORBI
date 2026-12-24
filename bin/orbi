@@ -14,13 +14,27 @@ SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
 ROOT_DIR="$(cd "$(dirname "$SCRIPT_PATH")/.." && pwd)"
 DAEMON_PY="$ROOT_DIR/daemon/orbid.py"
 UI_DIR="$ROOT_DIR/ui"
-if [[ -n "${XDG_RUNTIME_DIR:-}" && -d "${XDG_RUNTIME_DIR}" && ! -L "${XDG_RUNTIME_DIR}" ]]; then
+if [[ -n "${ORBI_RUNTIME_DIR:-}" && -d "${ORBI_RUNTIME_DIR}" && ! -L "${ORBI_RUNTIME_DIR}" ]]; then
+    RUNTIME_DIR="${ORBI_RUNTIME_DIR}"
+elif [[ -n "${XDG_RUNTIME_DIR:-}" && -d "${XDG_RUNTIME_DIR}" && ! -L "${XDG_RUNTIME_DIR}" ]]; then
     RUNTIME_DIR="${XDG_RUNTIME_DIR}"
 else
     RUNTIME_DIR="/tmp/orbi-$(id -u)"
     mkdir -p -m 700 "$RUNTIME_DIR"
+    chmod 700 "$RUNTIME_DIR" 2>/dev/null || true
 fi
-SOCK="$RUNTIME_DIR/orbi.sock"
+SOCK="${ORBI_SOCK_PATH:-$RUNTIME_DIR/orbi.sock}"
+
+ORBI_CFG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/orbi"
+CFG_PATH="${ORBI_CONFIG_PATH:-$ORBI_CFG_DIR/config.json}"
+if [[ ! -f "$CFG_PATH" && -f "$ROOT_DIR/config.example.json" ]]; then
+    mkdir -p -m 700 "$(dirname "$CFG_PATH")"
+    install -m 600 "$ROOT_DIR/config.example.json" "$CFG_PATH"
+fi
+
+export ORBI_RUNTIME_DIR="$RUNTIME_DIR"
+export ORBI_SOCK_PATH="$SOCK"
+export ORBI_CONFIG_PATH="$CFG_PATH"
 
 send_json() {
     python3 - "$SOCK" "$1" <<'PY'

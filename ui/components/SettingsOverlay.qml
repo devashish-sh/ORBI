@@ -20,6 +20,14 @@ Rectangle {
     property string borderAnim: "none"
     property string sortMode: "frequent"
     property var enabledTabs: []
+    property var keybindings: ({
+        "favorite": "Ctrl+F",
+        "hide": "Ctrl+H",
+        "delete": "Delete",
+        "clear": "Ctrl+L",
+        "settings": "Ctrl+,"
+    })
+    property string capturingKeybindId: ""
     property var hiddenApps: []
     property color accentColor: "#6e8b23"
 
@@ -27,7 +35,17 @@ Rectangle {
     signal toggleShowPreview()
     signal toggleClipboardWatch()
     signal clearClipboard()
+    signal startKeybindCapture(string actionId)
+    signal resetKeybindings()
     signal borderStylePicked(string style)
+
+    readonly property var editableKeybinds: [
+        { id: "favorite", label: "Favorite App",   desc: "Toggle ♥ on selected app" },
+        { id: "hide",     label: "Hide App",       desc: "Hide selected app from list" },
+        { id: "delete",   label: "Delete / Close", desc: "Clipboard & Windows modes only" },
+        { id: "clear",    label: "Clear Search",   desc: "Reset search input field" },
+        { id: "settings", label: "Open Settings",  desc: "Toggle this Settings panel" }
+    ]
     signal borderAnimPicked(string anim)
     signal sortModePicked(string mode)
     signal toggleTab(string tabId)
@@ -665,7 +683,147 @@ Rectangle {
                     }
                 }
 
-                // Section 4: Hidden Apps Manager (unhide individual or all apps)
+                // Section 4: Customizable Keybindings (click any shortcut pill to rebind live)
+                Column {
+                    width: parent.width
+                    spacing: 6
+
+                    Item {
+                        width: parent.width
+                        height: 18
+
+                        Text {
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "KEYBINDINGS  (click any shortcut to rebind)"
+                            color: "#71717a"
+                            font.family: "Manrope"
+                            font.pixelSize: 10
+                            font.weight: Font.Bold
+                            font.letterSpacing: 0.8
+                        }
+
+                        Text {
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "Reset"
+                            color: resetKbMa.containsMouse ? "#ffffff" : overlay.accentColor
+                            font.family: "Manrope"
+                            font.pixelSize: 10
+                            font.weight: Font.Bold
+
+                            MouseArea {
+                                id: resetKbMa
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: overlay.resetKeybindings()
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        width: parent.width
+                        height: kbCol.implicitHeight + 16
+                        radius: 9
+                        color: "#1c1c20"
+                        border.width: 1
+                        border.color: "#27272c"
+
+                        Column {
+                            id: kbCol
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.leftMargin: 12
+                            anchors.rightMargin: 12
+                            spacing: 7
+
+                            // Core fixed navigation summary
+                            Text {
+                                text: "Navigation:  ↑ / ↓ Move  ·  Enter Open  ·  Esc Close"
+                                color: "#71717a"
+                                font.family: "Manrope"
+                                font.pixelSize: 10
+                                font.weight: Font.Medium
+                            }
+
+                            Rectangle { width: parent.width; height: 1; color: "#26262b" }
+
+                            Repeater {
+                                model: overlay.editableKeybinds
+
+                                Item {
+                                    id: krow
+                                    required property var modelData
+                                    readonly property bool listening: overlay.capturingKeybindId === krow.modelData.id
+                                    readonly property string currentCombo: (overlay.keybindings && overlay.keybindings[krow.modelData.id]) || ""
+                                    width: parent.width
+                                    height: 26
+
+                                    Row {
+                                        anchors.left: parent.left
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        spacing: 8
+
+                                        Text {
+                                            width: 96
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: krow.modelData.label
+                                            color: "#e5e7eb"
+                                            font.family: "Manrope"
+                                            font.pixelSize: 11
+                                            font.weight: Font.DemiBold
+                                        }
+
+                                        Text {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: krow.modelData.desc
+                                            color: "#71717a"
+                                            font.family: "Manrope"
+                                            font.pixelSize: 10
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        anchors.right: parent.right
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        height: 22
+                                        width: Math.max(66, kbPillTxt.implicitWidth + 16)
+                                        radius: 6
+                                        color: krow.listening
+                                            ? Qt.rgba(overlay.accentColor.r, overlay.accentColor.g, overlay.accentColor.b, 0.25)
+                                            : (kbMa.containsMouse ? "#28282f" : "#151518")
+                                        border.width: 1
+                                        border.color: krow.listening
+                                            ? overlay.accentColor
+                                            : (kbMa.containsMouse ? "#52525b" : "#2f2f37")
+
+                                        Text {
+                                            id: kbPillTxt
+                                            anchors.centerIn: parent
+                                            text: krow.listening ? "Press keys…" : krow.currentCombo
+                                            color: krow.listening ? "#ffffff" : "#f4f4f5"
+                                            font.family: "JetBrainsMono Nerd Font"
+                                            font.pixelSize: 10
+                                            font.weight: Font.Bold
+                                        }
+
+                                        MouseArea {
+                                            id: kbMa
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: overlay.startKeybindCapture(krow.modelData.id)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Section 5: Hidden Apps Manager (unhide individual or all apps)
                 Column {
                     width: parent.width
                     spacing: 6

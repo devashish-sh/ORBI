@@ -23,9 +23,17 @@ sys.path.insert(0, str(DAEMON_DIR))
 
 from db import StateDB  # noqa: E402
 from icons import IconResolver  # noqa: E402
-from orbid import ORBIDaemon, resolve_runtime_dir, save_config  # noqa: E402
+from orbid import (  # noqa: E402
+    ORBIDaemon,
+    ensure_config_initialized,
+    resolve_config_path,
+    resolve_runtime_dir,
+    resolve_sock_path,
+    save_config,
+)
 from providers import ProviderRouter  # noqa: E402
 from providers.calc import CalcProvider  # noqa: E402
+from providers.clipboard import ClipboardProvider  # noqa: E402
 from providers.packages import PackagesProvider, is_valid_package_name  # noqa: E402
 from providers.plugins import PluginsProvider  # noqa: E402
 from providers.web_shell import WebShellProvider  # noqa: E402
@@ -210,13 +218,20 @@ class TestCtrlDAndActionAllowlists(unittest.TestCase):
             self.assertFalse(ws.execute_web("web:javascript:alert(1)", "open")["ok"])
             popen.assert_not_called()
 
-    def test_qml_ctrl_d_restricted_to_clipboard_and_windows(self) -> None:
+    def test_qml_removed_legacy_shortcuts_and_restricted_delete(self) -> None:
         qml = (ROOT_DIR / "ui" / "shell.qml").read_text(encoding="utf-8")
-        idx = qml.find("Qt.Key_D)")
+        for removed in ("Qt.Key_Tab", "Qt.Key_Backtab", "Qt.Key_PageUp", "Qt.Key_PageDown", "Qt.Key_D)", "Qt.Key_N)", "Qt.Key_P)"):
+            self.assertNotIn(removed, qml, f"Legacy shortcut {removed} should be removed from shell.qml")
+        idx = qml.find("root.keybindings.delete")
         self.assertGreater(idx, 0)
-        snippet = qml[idx : idx + 300]
+        snippet = qml[idx : idx + 700]
         self.assertIn('provider === "clipboard"', snippet)
         self.assertIn('provider === "windows"', snippet)
+
+        settings_qml = (ROOT_DIR / "ui" / "components" / "SettingsOverlay.qml").read_text(encoding="utf-8")
+        self.assertIn("KEYBINDINGS", settings_qml)
+        self.assertIn("startKeybindCapture", settings_qml)
+        self.assertIn("resetKeybindings", settings_qml)
 
 
 class TestPluginSafeguards(unittest.TestCase):
@@ -304,10 +319,63 @@ class TestDaemonSocketLifecycle(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(sock_path.exists())
 
     def test_runtime_dir_fallback_is_per_user_0700(self) -> None:
-        with patch.dict(os.environ, {"XDG_RUNTIME_DIR": ""}, clear=False):
+        with patch.dict(os.environ, {"ORBI_RUNTIME_DIR": "", "XDG_RUNTIME_DIR": ""}, clear=False):
             rdir = resolve_runtime_dir()
             self.assertEqual(rdir.name, f"orbi-{os.getuid()}")
             self.assertEqual(stat.S_IMODE(rdir.stat().st_mode), 0o700)
+
+    def test_unified_xdg_config_and_socket_env_resolution(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            cfg_home = Path(td) / "xdg_cfg"
+            sock_custom = Path(td) / "custom.sock"
+            with patch.dict(
+                os.environ,
+                {"XDG_CONFIG_HOME": str(cfg_home), "ORBI_CONFIG_PATH": "", "ORBI_SOCK_PATH": str(sock_custom)},
+                clear=False,
+            ):
+                cfg_p = resolve_config_path()
+                self.assertEqual(cfg_p, cfg_home / "orbi" / "config.json")
+                init_p = ensure_config_initialized(cfg_p)
+                self.assertTrue(init_p.is_file())
+                self.assertEqual(stat.S_IMODE(init_p.parent.stat().st_mode), 0o700)
+                self.assertEqual(stat.S_IMODE(init_p.stat().st_mode), 0o600)
+                self.assertEqual(resolve_sock_path(), sock_custom)
+
+    async def test_clipboard_sensitivity_check_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            db = StateDB(base / "data", base / "cache")
+            try:
+                prov = ClipboardProvider(db, {"clipboard_watch": True})
+
+                class FakeProc:
+                    def __init__(self, rc: int, out: bytes) -> None:
+                        self.returncode = rc
+                        self._out = out
+
+                    async def communicate(self):
+                        return self._out, b""
+
+                # Non-zero exit -> fail closed (True)
+                with patch("providers.clipboard.asyncio.create_subprocess_exec", return_value=FakeProc(1, b"")):
+                    self.assertTrue(await prov._is_sensitive_clipboard())
+                # Exception / missing wl-paste -> fail closed (True)
+                with patch("providers.clipboard.asyncio.create_subprocess_exec", side_effect=OSError("missing")):
+                    self.assertTrue(await prov._is_sensitive_clipboard())
+                # Password manager hint -> True
+                with patch(
+                    "providers.clipboard.asyncio.create_subprocess_exec",
+                    return_value=FakeProc(0, b"text/plain\nx-kde-passwordManagerHint\n"),
+                ):
+                    self.assertTrue(await prov._is_sensitive_clipboard())
+                # Normal text/plain -> False (safe to store)
+                with patch(
+                    "providers.clipboard.asyncio.create_subprocess_exec",
+                    return_value=FakeProc(0, b"text/plain;charset=utf-8\n"),
+                ):
+                    self.assertFalse(await prov._is_sensitive_clipboard())
+            finally:
+                db.conn.close()
 
 
 if __name__ == "__main__":

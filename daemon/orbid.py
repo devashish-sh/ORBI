@@ -31,15 +31,16 @@ from providers import ProviderRouter  # noqa: E402
 def resolve_runtime_dir() -> Path:
     """Return a secure per-user 0700 runtime directory (never a shared world-writable /tmp root)."""
     uid = os.getuid()
-    xdg = os.environ.get("XDG_RUNTIME_DIR")
-    if xdg:
-        p = Path(xdg)
-        try:
-            st = p.lstat()
-            if stat.S_ISDIR(st.st_mode) and not p.is_symlink() and st.st_uid == uid:
-                return p
-        except OSError:
-            pass
+    for env_key in ("ORBI_RUNTIME_DIR", "XDG_RUNTIME_DIR"):
+        cand = os.environ.get(env_key)
+        if cand:
+            p = Path(cand)
+            try:
+                st = p.lstat()
+                if stat.S_ISDIR(st.st_mode) and not p.is_symlink() and st.st_uid == uid:
+                    return p
+            except OSError:
+                pass
     fallback = Path("/tmp") / f"orbi-{uid}"
     if fallback.is_symlink():
         raise RuntimeError(f"Refusing symlink runtime directory: {fallback}")
@@ -51,27 +52,48 @@ def resolve_runtime_dir() -> Path:
     return fallback
 
 
+def resolve_sock_path() -> Path:
+    explicit = os.environ.get("ORBI_SOCK_PATH")
+    if explicit:
+        return Path(explicit)
+    return resolve_runtime_dir() / "orbi.sock"
+
+
 def resolve_config_path() -> Path:
-    """Prefer standard XDG config path (~/.config/orbi/config.json), keeping checkout fallback."""
+    """Resolve the single canonical XDG config path (shared by installer, CLI, daemon, and QML UI)."""
+    explicit = os.environ.get("ORBI_CONFIG_PATH")
+    if explicit:
+        return Path(explicit)
     xdg_cfg = Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config")) / "orbi"
     return xdg_cfg / "config.json"
 
 
 RUNTIME_DIR = resolve_runtime_dir()
-SOCK_PATH = RUNTIME_DIR / "orbi.sock"
+SOCK_PATH = resolve_sock_path()
 DATA_DIR = Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local/share")) / "orbi"
 CACHE_DIR = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache")) / "orbi"
 CONFIG_PATH = resolve_config_path()
 
 
+def ensure_config_initialized(config_path: Path | None = None) -> Path:
+    """Ensure the canonical XDG config.json exists with 0600 permissions."""
+    target = config_path or resolve_config_path()
+    if not target.is_file():
+        src = ROOT_DIR / "config.example.json"
+        target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(target.parent, 0o700)
+        if src.is_file():
+            tmp = target.with_suffix(".tmp")
+            tmp.write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, target)
+            os.chmod(target, 0o600)
+    return target
+
+
 def load_config(config_path: Path | None = None) -> dict:
-    primary = config_path or CONFIG_PATH
-    candidates = [primary]
-    checkout_cfg = ROOT_DIR / "config.json"
-    if checkout_cfg.resolve() != primary.resolve():
-        candidates.append(checkout_cfg)
-    candidates.append(ROOT_DIR / "config.example.json")
-    for p in candidates:
+    primary = ensure_config_initialized(config_path)
+    for p in (primary, ROOT_DIR / "config.example.json"):
         if p.is_file():
             try:
                 return json.loads(p.read_text(encoding="utf-8"))

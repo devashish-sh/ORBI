@@ -18,14 +18,16 @@ ShellRoot {
         const s = Quickshell.shellDir;
         return s.endsWith("/ui") ? s.slice(0, -3) : s;
     }
-    readonly property string runtimeDir: {
-        const xdg = Quickshell.env("XDG_RUNTIME_DIR");
-        if (xdg && xdg.length > 0) return xdg;
-        const uid = Quickshell.env("UID") || Quickshell.env("USER") || "user";
-        return "/tmp/orbi-" + uid;
+    readonly property string sockPath: {
+        const explicit = Quickshell.env("ORBI_SOCK_PATH");
+        if (explicit && explicit.length > 0) return explicit;
+        const rdir = Quickshell.env("ORBI_RUNTIME_DIR") || Quickshell.env("XDG_RUNTIME_DIR");
+        if (rdir && rdir.length > 0) return rdir + "/orbi.sock";
+        return "/tmp/orbi.sock";
     }
-    readonly property string sockPath: runtimeDir + "/orbi.sock"
     readonly property string configPath: {
+        const explicit = Quickshell.env("ORBI_CONFIG_PATH");
+        if (explicit && explicit.length > 0) return explicit;
         const xdgCfg = Quickshell.env("XDG_CONFIG_HOME");
         if (xdgCfg && xdgCfg.length > 0) return xdgCfg + "/orbi/config.json";
         const home = Quickshell.env("HOME");
@@ -51,8 +53,86 @@ ShellRoot {
             property string border_anim: "none"
             property string sort_mode: "frequent"
             property var enabled_tabs: ["apps", "favorites", "clipboard", "windows", "calc", "emoji", "web", "shell", "packages", "plugins"]
+            property var keybindings: ({
+                "favorite": "Ctrl+F",
+                "hide": "Ctrl+H",
+                "delete": "Delete",
+                "clear": "Ctrl+L",
+                "settings": "Ctrl+,"
+            })
             property int max_results: 100
         }
+    }
+
+    readonly property var defaultKeybindings: ({
+        "favorite": "Ctrl+F",
+        "hide": "Ctrl+H",
+        "delete": "Delete",
+        "clear": "Ctrl+L",
+        "settings": "Ctrl+,"
+    })
+
+    function mergeKeybindings(raw) {
+        const d = defaultKeybindings;
+        const src = raw || {};
+        return {
+            "favorite": (src.favorite && String(src.favorite).trim()) || d.favorite,
+            "hide":     (src.hide     && String(src.hide).trim())     || d.hide,
+            "delete":   (src.delete   && String(src.delete).trim())   || d.delete,
+            "clear":    (src.clear    && String(src.clear).trim())    || d.clear,
+            "settings": (src.settings && String(src.settings).trim()) || d.settings
+        };
+    }
+
+    function keyCodeToName(keyCode) {
+        if (keyCode >= Qt.Key_A && keyCode <= Qt.Key_Z) {
+            return String.fromCharCode(keyCode);
+        }
+        if (keyCode >= Qt.Key_0 && keyCode <= Qt.Key_9) {
+            return String.fromCharCode(keyCode);
+        }
+        if (keyCode >= Qt.Key_F1 && keyCode <= Qt.Key_F12) {
+            return "F" + (keyCode - Qt.Key_F1 + 1);
+        }
+        switch (keyCode) {
+            case Qt.Key_Delete:    return "Delete";
+            case Qt.Key_Backspace: return "Backspace";
+            case Qt.Key_Insert:    return "Insert";
+            case Qt.Key_Home:      return "Home";
+            case Qt.Key_End:       return "End";
+            case Qt.Key_Comma:     return ",";
+            case Qt.Key_Period:    return ".";
+            case Qt.Key_Slash:     return "/";
+            case Qt.Key_Semicolon: return ";";
+            case Qt.Key_Minus:     return "-";
+            case Qt.Key_Equal:     return "=";
+            case Qt.Key_Space:     return "Space";
+            default:               return "";
+        }
+    }
+
+    function formatKeyEvent(event) {
+        if (event.key === Qt.Key_Control || event.key === Qt.Key_Shift
+            || event.key === Qt.Key_Alt || event.key === Qt.Key_Meta
+            || event.key === Qt.Key_Super_L || event.key === Qt.Key_Super_R
+            || event.key === Qt.Key_CapsLock || event.key === Qt.Key_NumLock) {
+            return "";
+        }
+        const kname = keyCodeToName(event.key);
+        if (!kname) return "";
+        const parts = [];
+        if ((event.modifiers & Qt.ControlModifier) !== 0) parts.push("Ctrl");
+        if ((event.modifiers & Qt.AltModifier) !== 0)     parts.push("Alt");
+        if ((event.modifiers & Qt.ShiftModifier) !== 0)   parts.push("Shift");
+        parts.push(kname);
+        return parts.join("+");
+    }
+
+    function matchesKeybind(event, comboStr) {
+        if (!comboStr) return false;
+        const formatted = formatKeyEvent(event);
+        if (!formatted) return false;
+        return formatted.toLowerCase() === String(comboStr).trim().replace(/\s+/g, "").toLowerCase();
     }
 
     readonly property color accentColor: cfg.accent_color || "#6e8b23"
@@ -65,6 +145,8 @@ ShellRoot {
     property string borderAnim: (cfg.border_anim === "blob" || cfg.border_anim === "mist") ? "aura" : (cfg.border_anim || "none")
     property string sortMode: cfg.sort_mode || "frequent"
     property var enabledTabs: cfg.enabled_tabs || ["apps", "favorites", "clipboard", "windows", "calc", "emoji", "web", "shell", "packages", "plugins"]
+    property var keybindings: mergeKeybindings(cfg.keybindings)
+    property string capturingKeybindId: ""
     property bool settingsOpen: false
     property bool asciiLockActive: false
 
@@ -81,6 +163,9 @@ ShellRoot {
         function onSort_modeChanged() { root.sortMode = cfg.sort_mode || "frequent"; }
         function onEnabled_tabsChanged() {
             if (cfg.enabled_tabs) root.enabledTabs = cfg.enabled_tabs;
+        }
+        function onKeybindingsChanged() {
+            root.keybindings = root.mergeKeybindings(cfg.keybindings);
         }
     }
 
@@ -289,6 +374,7 @@ ShellRoot {
         brandBtn.resetEasterEgg();
         toastTimer.stop();
         toastMessage = "";
+        capturingKeybindId = "";
         settingsOpen = false;
         isOpen = false;
         dmenuMode = false;
@@ -791,9 +877,24 @@ ShellRoot {
                                 }
 
                                 Keys.onPressed: event => {
-                                    const shift = (event.modifiers & Qt.ShiftModifier) !== 0;
-                                    const ctrl = (event.modifiers & Qt.ControlModifier) !== 0;
-                                    const alt = (event.modifiers & Qt.AltModifier) !== 0;
+                                    // Live keybinding capture mode while editing a shortcut in Settings
+                                    if (root.capturingKeybindId.length > 0) {
+                                        event.accepted = true;
+                                        if (event.key === Qt.Key_Escape && event.modifiers === Qt.NoModifier) {
+                                            root.capturingKeybindId = "";
+                                            return;
+                                        }
+                                        const combo = root.formatKeyEvent(event);
+                                        if (combo.length > 0) {
+                                            const nextKb = Object.assign({}, root.keybindings);
+                                            nextKb[root.capturingKeybindId] = combo;
+                                            root.keybindings = nextKb;
+                                            root.capturingKeybindId = "";
+                                            root.saveConfigPatch({ keybindings: nextKb });
+                                            root.showToast("Shortcut updated: " + combo);
+                                        }
+                                        return;
+                                    }
 
                                     if (event.key === Qt.Key_Escape) {
                                         event.accepted = true;
@@ -807,66 +908,54 @@ ShellRoot {
                                     } else if (root.asciiLockActive) {
                                         event.accepted = true;
                                         return;
-                                    } else if (ctrl && event.key === Qt.Key_Comma && !root.dmenuMode) {
+                                    } else if (root.matchesKeybind(event, root.keybindings.settings) && !root.dmenuMode) {
                                         event.accepted = true;
                                         root.settingsOpen = !root.settingsOpen;
                                         if (root.settingsOpen) root.sendMsg({ cmd: "list_hidden" });
                                         else searchInput.forceActiveFocus();
                                         return;
                                     } else if (root.settingsOpen) {
+                                        event.accepted = true;
                                         return;
-                                    } else if (event.key === Qt.Key_Down || (ctrl && event.key === Qt.Key_N) || event.key === Qt.Key_Tab) {
+                                    } else if (event.key === Qt.Key_Down) {
                                         event.accepted = true;
                                         root.keyboardNav = true;
                                         if (root.items.length > 0 && root.selectedIndex < root.items.length - 1) {
                                             root.selectedIndex += 1;
                                         }
-                                    } else if (event.key === Qt.Key_Up || (ctrl && event.key === Qt.Key_P) || event.key === Qt.Key_Backtab) {
+                                    } else if (event.key === Qt.Key_Up) {
                                         event.accepted = true;
                                         root.keyboardNav = true;
                                         if (root.items.length > 0 && root.selectedIndex > 0) {
                                             root.selectedIndex -= 1;
                                         }
-                                    } else if (event.key === Qt.Key_PageDown) {
-                                        event.accepted = true;
-                                        root.keyboardNav = true;
-                                        if (root.items.length > 0) {
-                                            root.selectedIndex = Math.min(root.items.length - 1, root.selectedIndex + 6);
-                                        }
-                                    } else if (event.key === Qt.Key_PageUp) {
-                                        event.accepted = true;
-                                        root.keyboardNav = true;
-                                        if (root.items.length > 0) {
-                                            root.selectedIndex = Math.max(0, root.selectedIndex - 6);
-                                        }
                                     } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                                         event.accepted = true;
-                                        root.triggerAction(shift ? "alt" : "default");
-                                    } else if (ctrl && event.key === Qt.Key_F) {
+                                        root.triggerAction("default");
+                                    } else if (root.matchesKeybind(event, root.keybindings.favorite)) {
                                         event.accepted = true;
                                         if (root.selectedItem && root.selectedItem.provider === "apps") {
                                             root.triggerAction("favorite");
                                         }
-                                    } else if (ctrl && event.key === Qt.Key_H) {
+                                    } else if (root.matchesKeybind(event, root.keybindings.hide)) {
                                         event.accepted = true;
                                         if (root.selectedItem && root.selectedItem.provider === "apps") {
                                             root.triggerAction("hide");
                                         }
-                                    } else if ((ctrl && event.key === Qt.Key_D) || (event.key === Qt.Key_Delete && searchInput.cursorPosition === searchInput.text.length)) {
-                                        if (root.selectedItem && (root.selectedItem.provider === "clipboard" || root.selectedItem.provider === "windows")) {
-                                            event.accepted = true;
-                                            root.triggerAction("delete");
+                                    } else if (root.matchesKeybind(event, root.keybindings.delete)) {
+                                        // Only trigger destructive delete/close in Clipboard & Windows modes.
+                                        // If bound to plain Delete, require cursor at end so editing text still works.
+                                        const isPlainDelete = event.key === Qt.Key_Delete && event.modifiers === Qt.NoModifier;
+                                        if (!isPlainDelete || searchInput.cursorPosition === searchInput.text.length) {
+                                            if (root.selectedItem && (root.selectedItem.provider === "clipboard" || root.selectedItem.provider === "windows")) {
+                                                event.accepted = true;
+                                                root.triggerAction("delete");
+                                            }
                                         }
-                                    } else if (ctrl && event.key === Qt.Key_L) {
+                                    } else if (root.matchesKeybind(event, root.keybindings.clear)) {
                                         event.accepted = true;
                                         searchInput.text = "";
                                         root.dispatchQuery("");
-                                    } else if (alt && event.key >= Qt.Key_1 && event.key <= Qt.Key_4) {
-                                        event.accepted = true;
-                                        const idx = event.key - Qt.Key_1 + 1;
-                                        if (root.selectedItem && root.selectedItem.preview && root.selectedItem.preview.actions && root.selectedItem.preview.actions.length > idx) {
-                                            root.triggerAction(root.selectedItem.preview.actions[idx].id);
-                                        }
                                     }
                                 }
                             }
@@ -1492,6 +1581,8 @@ ShellRoot {
                 borderAnim: root.borderAnim
                 sortMode: root.sortMode
                 enabledTabs: root.enabledTabs
+                keybindings: root.keybindings
+                capturingKeybindId: root.capturingKeybindId
                 hiddenApps: root.hiddenApps
                 accentColor: root.accentColor
                 onToggleShowModeBar: {
@@ -1509,6 +1600,16 @@ ShellRoot {
                 }
                 onClearClipboard: {
                     root.sendMsg({ cmd: "clear_clipboard", keep_pinned: false });
+                }
+                onStartKeybindCapture: actionId => {
+                    root.capturingKeybindId = (root.capturingKeybindId === actionId) ? "" : actionId;
+                    searchInput.forceActiveFocus();
+                }
+                onResetKeybindings: {
+                    root.capturingKeybindId = "";
+                    root.keybindings = Object.assign({}, root.defaultKeybindings);
+                    root.saveConfigPatch({ keybindings: root.keybindings });
+                    root.showToast("Keybindings reset to defaults");
                 }
                 onBorderStylePicked: st => {
                     root.borderStyle = st;
@@ -1529,6 +1630,7 @@ ShellRoot {
                     root.showToast("All hidden apps restored");
                 }
                 onClosed: {
+                    root.capturingKeybindId = "";
                     root.settingsOpen = false;
                     searchInput.forceActiveFocus();
                 }

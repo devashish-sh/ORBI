@@ -51,10 +51,21 @@ NoDisplay=true
 EOF
 fi
 
-echo "==> 3/3 Initializing config..."
-if [[ ! -f "$ROOT_DIR/config.json" && -f "$ROOT_DIR/config.example.json" ]]; then
-    cp "$ROOT_DIR/config.example.json" "$ROOT_DIR/config.json"
-    echo "    Created default config at $ROOT_DIR/config.json"
+echo "==> 3/3 Initializing XDG config..."
+ORBI_CFG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/orbi"
+ORBI_CFG_FILE="$ORBI_CFG_DIR/config.json"
+mkdir -p -m 700 "$ORBI_CFG_DIR"
+chmod 700 "$ORBI_CFG_DIR" 2>/dev/null || true
+if [[ ! -f "$ORBI_CFG_FILE" ]]; then
+    if [[ -f "$ROOT_DIR/config.json" && "$(readlink -f "$ROOT_DIR/config.json")" != "$(readlink -f "$ORBI_CFG_FILE" 2>/dev/null || echo "$ORBI_CFG_FILE")" ]]; then
+        install -m 600 "$ROOT_DIR/config.json" "$ORBI_CFG_FILE"
+        echo "    Migrated existing config to $ORBI_CFG_FILE (0600)"
+    elif [[ -f "$ROOT_DIR/config.example.json" ]]; then
+        install -m 600 "$ROOT_DIR/config.example.json" "$ORBI_CFG_FILE"
+        echo "    Created default config at $ORBI_CFG_FILE (0600)"
+    fi
+else
+    chmod 600 "$ORBI_CFG_FILE" 2>/dev/null || true
 fi
 
 echo ""

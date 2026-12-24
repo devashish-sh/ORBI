@@ -44,47 +44,47 @@ class ProviderRouter:
         # Prefix-routed providers
         if text.lower().startswith("f:"):
             return (
-                {"id": "favorites", "label": "FAVORITES", "glyph": "♥", "hint": "↵ Open · Ctrl+F Unfavorite · Shift+↵ Terminal"},
+                {"id": "favorites", "label": "FAVORITES", "glyph": "♥", "hint": "↵ Open · Ctrl+F Unfavorite · Esc Close"},
                 self.apps.search(text[2:], limit=50, sort_mode=eff_sort, favorites_only=True),
             )
         if text.startswith(":"):
             return (
-                {"id": "clipboard", "label": "CLIPBOARD", "glyph": "󰅌", "hint": "↵ Copy · Shift+↵ Pin · Del Delete"},
+                {"id": "clipboard", "label": "CLIPBOARD", "glyph": "󰅌", "hint": "↵ Copy · Del Delete · Esc Close"},
                 self.clipboard.search(text[1:], limit=30),
             )
         if text.startswith("="):
             return (
-                {"id": "calc", "label": "CALC", "glyph": "󰃬", "hint": "↵ Copy answer"},
+                {"id": "calc", "label": "CALC", "glyph": "󰃬", "hint": "↵ Copy answer · Esc Close"},
                 self.calc.evaluate(text[1:], explicit=True),
             )
         if text.startswith("@"):
             return (
-                {"id": "windows", "label": "WINDOWS", "glyph": "󱂬", "hint": "↵ Focus · Shift+↵ Move here · Del Close"},
+                {"id": "windows", "label": "WINDOWS", "glyph": "󱂬", "hint": "↵ Focus · Del Close · Esc Close"},
                 self.windows.search(text[1:], limit=25),
             )
         if text.startswith("."):
             return (
-                {"id": "emoji", "label": "EMOJI & ICONS", "glyph": "✨", "hint": "↵ Copy glyph"},
+                {"id": "emoji", "label": "EMOJI & ICONS", "glyph": "✨", "hint": "↵ Copy glyph · Esc Close"},
                 self.emoji.search(text[1:], limit=30),
             )
         if text.startswith(">"):
             return (
-                {"id": "shell", "label": "SHELL", "glyph": "", "hint": "↵ Background · Shift+↵ Terminal"},
+                {"id": "shell", "label": "SHELL", "glyph": "", "hint": "↵ Run command · Esc Close"},
                 self.web_shell.search_shell(text),
             )
         if text.startswith("!") or text.startswith("?"):
             return (
-                {"id": "web", "label": "WEB", "glyph": "󰖟", "hint": "↵ Open in browser"},
+                {"id": "web", "label": "WEB", "glyph": "󰖟", "hint": "↵ Open in browser · Esc Close"},
                 self.web_shell.search_web(text),
             )
         if text.lower().startswith("p:"):
             return (
-                {"id": "packages", "label": "ARCH PKGS", "glyph": "󰏖", "hint": "↵ Install/Remove · Shift+↵ Info"},
+                {"id": "packages", "label": "ARCH PKGS", "glyph": "󰏖", "hint": "↵ Install/Remove · Esc Close"},
                 self.packages.search(text[2:], limit=20),
             )
         if text.startswith(";"):
             return (
-                {"id": "plugins", "label": "PLUGINS", "glyph": "󰚩", "hint": "↵ Run plugin action"},
+                {"id": "plugins", "label": "PLUGINS", "glyph": "󰚩", "hint": "↵ Run plugin action · Esc Close"},
                 self.plugins.search(text[1:], limit=25),
             )
 
@@ -99,7 +99,7 @@ class ProviderRouter:
         items.extend(app_hits)
 
         return (
-            {"id": "apps", "label": "APPS", "glyph": "󰣆", "hint": "↵ Open · Ctrl+F Favorite · Ctrl+H Hide · Shift+↵ Terminal · : Clip · @ Win"},
+            {"id": "apps", "label": "APPS", "glyph": "󰣆", "hint": "↵ Open · Ctrl+F Favorite · Ctrl+H Hide · : Clip · @ Win · Ctrl+, Settings"},
             items,
         )
 

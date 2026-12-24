@@ -73,6 +73,8 @@ class ClipboardProvider:
         self._tasks.clear()
 
     async def _is_sensitive_clipboard(self) -> bool:
+        """Check Wayland clipboard MIME types for password-manager hints.
+        Fails CLOSED (returns True -> skip recording) whenever the check fails or times out."""
         try:
             p = await asyncio.create_subprocess_exec(
                 "wl-paste", "--list-types",
@@ -81,11 +83,11 @@ class ClipboardProvider:
             )
             out, _ = await asyncio.wait_for(p.communicate(), timeout=0.6)
             if p.returncode != 0 or not out:
-                return False
+                return True
             types_low = out.decode("utf-8", errors="ignore").lower()
             return any(hint in types_low for hint in SENSITIVE_MIME_HINTS)
         except Exception:
-            return False
+            return True
 
     async def _watch_text(self) -> None:
         # Runs a tiny helper loop triggered by wl-paste --watch whenever clipboard changes
