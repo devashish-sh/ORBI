@@ -240,7 +240,7 @@ The status command returns a small JSON response indicating daemon/UI connectivi
 | `Shift + Enter` | Run the selected item's alternate action (depends on mode) |
 | `Ctrl + F` | Favorite/unfavorite selected app |
 | `Ctrl + H` | Hide selected app |
-| `Ctrl + D` / `Delete` | Delete selected clipboard item or close selected window, depending on mode |
+| `Delete` (Clipboard/Windows modes, with the cursor at the end) | Delete the selected clipboard item or close the selected window |
 | `Alt + 1` … `Alt + 4` | Trigger additional app desktop-entry actions |
 | `Ctrl + L` | Clear the search field |
 | `Esc` | Close the launcher or dismiss settings |
@@ -362,6 +362,7 @@ ORBI is a local desktop utility and does not need a cloud account. However, loca
 - Configuration is stored in the cloned repository checkout. Moving the checkout after installation breaks the symlinks.
 - Clipboard data is stored locally without application-level encryption.
 - The repository does not currently include a test suite, automated CI workflow, formal release artifacts, or independent compatibility results.
+- **Keyboard safety bug:** `Ctrl+D` currently dispatches a generic `delete` action in every mode. Providers that do not implement delete may fall through to their default action; in Shell or Packages mode this can execute a command or start a package operation. Avoid `Ctrl+D` until this is fixed. Use the contextual `Delete` key only in Clipboard/Windows mode.
 - Performance claims such as a specific open latency or zero idle CPU should be treated as unverified until reproducible benchmark results are published.
 
 ## Roadmap
