@@ -29,3 +29,33 @@ jobs:
 
       - name: Run unit, security, and daemon lifecycle tests
         run: python3 -m unittest discover -s tests -v
+
+  qml-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt 6 QML linter and QtQuick modules
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            qt6-declarative-dev-tools \
+            qml6-module-qtquick \
+            qml6-module-qtquick-controls
+
+      - name: Lint QML components (strict)
+        run: |
+          /usr/lib/qt6/bin/qmllint \
+            ui/components/ResultRow.qml \
+            ui/components/PreviewDrawer.qml \
+            ui/components/SettingsOverlay.qml
+
+      - name: Lint shell.qml (syntax, bindings & JS analysis)
+        run: |
+          /usr/lib/qt6/bin/qmllint \
+            --import disable \
+            --unresolved-type disable \
+            --missing-type disable \
+            --unqualified disable \
+            --uncreatable-type disable \
+            ui/shell.qml

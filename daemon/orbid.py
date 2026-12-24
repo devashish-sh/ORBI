@@ -14,6 +14,7 @@ import asyncio
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import stat
 import sys
@@ -52,11 +53,62 @@ def resolve_runtime_dir() -> Path:
     return fallback
 
 
+def _validate_owned_dir(path: Path) -> bool:
+    try:
+        st = path.lstat()
+        return stat.S_ISDIR(st.st_mode) and not path.is_symlink() and st.st_uid == os.getuid()
+    except OSError:
+        return False
+
+
 def resolve_sock_path() -> Path:
     explicit = os.environ.get("ORBI_SOCK_PATH")
     if explicit:
-        return Path(explicit)
+        sock = Path(explicit)
+        parent = sock.parent
+        if not _validate_owned_dir(parent):
+            raise RuntimeError(f"Unsafe ORBI_SOCK_PATH parent directory: {parent}")
+        return sock
     return resolve_runtime_dir() / "orbi.sock"
+
+
+_SPECIAL_UNMODIFIED_RE = re.compile(r"^(?:Delete|Insert|F(?:[1-9]|1[0-2]))$", re.IGNORECASE)
+_VALID_KEY_TOKEN_RE = re.compile(
+    r"^(?:[A-Za-z0-9]|Delete|Backspace|Insert|Home|End|Space|[,./;\-=]|F(?:[1-9]|1[0-2]))$",
+    re.IGNORECASE,
+)
+
+
+def is_valid_keybind_combo(combo: str) -> bool:
+    """Validate that a shortcut never hijacks plain typing keys (requires Ctrl/Alt, or Delete/Insert/F1-F12)."""
+    if not isinstance(combo, str) or not combo.strip():
+        return False
+    parts = [p.strip() for p in combo.split("+") if p.strip()]
+    if not parts:
+        return False
+    key = parts[-1]
+    mods = [m.lower() for m in parts[:-1]]
+    if any(m not in ("ctrl", "alt", "shift") for m in mods):
+        return False
+    if not _VALID_KEY_TOKEN_RE.fullmatch(key):
+        return False
+    if "ctrl" in mods or "alt" in mods:
+        return True
+    return len(mods) == 0 and bool(_SPECIAL_UNMODIFIED_RE.fullmatch(key))
+
+
+def validate_keybindings_map(kb: dict) -> tuple[bool, str]:
+    if not isinstance(kb, dict):
+        return False, "keybindings must be an object"
+    seen: dict[str, str] = {}
+    for action_id, combo in kb.items():
+        if not isinstance(combo, str) or not is_valid_keybind_combo(combo):
+            return False, f"Invalid keybinding for '{action_id}': {combo!r} (use Ctrl/Alt + key or Delete/F1-F12)"
+        norm = "+".join(p.strip().lower() for p in combo.split("+") if p.strip())
+        if norm in seen:
+            return False, f"Duplicate keybinding {combo!r} for '{action_id}' and '{seen[norm]}'"
+        seen[norm] = action_id
+    return True, ""
 
 
 def resolve_config_path() -> Path:
@@ -219,11 +271,22 @@ class ORBIDaemon:
                 if cmd == "update_config":
                     patch = msg.get("patch")
                     if isinstance(patch, dict):
-                        self.config.update(patch)
+                        if "keybindings" in patch:
+                            ok_kb, err_kb = validate_keybindings_map(patch["keybindings"])
+                            if not ok_kb:
+                                await self.send_line(writer, {"event": "config_updated", "ok": False, "error": err_kb})
+                                continue
+                        next_cfg = dict(self.config)
+                        next_cfg.update(patch)
                         try:
-                            save_config(self.config, self.config_path)
-                        except Exception:
-                            pass
+                            save_config(next_cfg, self.config_path)
+                        except Exception as exc:
+                            await self.send_line(
+                                writer,
+                                {"event": "config_updated", "ok": False, "error": f"Failed to save config: {exc}"},
+                            )
+                            continue
+                        self.config = next_cfg
                         self.db.max_clipboard = max(1, int(self.config.get("clipboard_max_items", 200)))
                         self.db.clipboard_ttl_days = max(0, int(self.config.get("clipboard_ttl_days", 0)))
                         self.router.reload_config(self.config)

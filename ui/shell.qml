@@ -72,16 +72,60 @@ ShellRoot {
         "settings": "Ctrl+,"
     })
 
+    function isSpecialUnmodifiedKey(kname) {
+        if (kname === "Delete" || kname === "Insert") return true;
+        return /^F([1-9]|1[0-2])$/.test(kname);
+    }
+
+    function isValidKeybindCombo(comboStr) {
+        if (!comboStr) return false;
+        const parts = String(comboStr).trim().split("+").map(p => p.trim()).filter(p => p.length > 0);
+        if (parts.length === 0) return false;
+        const key = parts[parts.length - 1];
+        const mods = parts.slice(0, -1).map(m => m.toLowerCase());
+        const hasCtrlOrAlt = mods.indexOf("ctrl") >= 0 || mods.indexOf("alt") >= 0;
+        if (hasCtrlOrAlt) return true;
+        return mods.length === 0 && isSpecialUnmodifiedKey(key);
+    }
+
     function mergeKeybindings(raw) {
         const d = defaultKeybindings;
         const src = raw || {};
-        return {
-            "favorite": (src.favorite && String(src.favorite).trim()) || d.favorite,
-            "hide":     (src.hide     && String(src.hide).trim())     || d.hide,
-            "delete":   (src.delete   && String(src.delete).trim())   || d.delete,
-            "clear":    (src.clear    && String(src.clear).trim())    || d.clear,
-            "settings": (src.settings && String(src.settings).trim()) || d.settings
+        const keys = ["favorite", "hide", "delete", "clear", "settings"];
+        const out = {};
+        const seen = {};
+        for (let i = 0; i < keys.length; i++) {
+            const k = keys[i];
+            const cand = (src[k] && String(src[k]).trim()) || d[k];
+            const norm = cand.replace(/\s+/g, "").toLowerCase();
+            if (isValidKeybindCombo(cand) && !seen[norm]) {
+                out[k] = cand;
+                seen[norm] = true;
+            } else {
+                out[k] = d[k];
+                seen[d[k].toLowerCase()] = true;
+            }
+        }
+        return out;
+    }
+
+    function findKeybindConflict(actionId, combo) {
+        const norm = String(combo).trim().replace(/\s+/g, "").toLowerCase();
+        const labels = {
+            "favorite": "Favorite App",
+            "hide": "Hide App",
+            "delete": "Delete / Close",
+            "clear": "Clear Search",
+            "settings": "Open Settings"
         };
+        const keys = Object.keys(labels);
+        for (let i = 0; i < keys.length; i++) {
+            const k = keys[i];
+            if (k === actionId) continue;
+            const existing = String((root.keybindings && root.keybindings[k]) || "").trim().replace(/\s+/g, "").toLowerCase();
+            if (existing === norm) return labels[k];
+        }
+        return "";
     }
 
     function keyCodeToName(keyCode) {
@@ -493,6 +537,10 @@ ShellRoot {
         } else if (ev === "hidden_list") {
             hiddenApps = msg.items || [];
             if (msg.refresh) dispatchQuery(queryText);
+        } else if (ev === "config_updated") {
+            if (msg.ok === false) {
+                showToast(msg.error || "Failed to save settings");
+            }
         } else if (ev === "exec_result") {
             if (msg.set_query !== undefined) {
                 queryText = msg.set_query;
@@ -886,6 +934,15 @@ ShellRoot {
                                         }
                                         const combo = root.formatKeyEvent(event);
                                         if (combo.length > 0) {
+                                            if (!root.isValidKeybindCombo(combo)) {
+                                                root.showToast("Use Ctrl/Alt + key (or Delete / F1–F12)");
+                                                return;
+                                            }
+                                            const conflict = root.findKeybindConflict(root.capturingKeybindId, combo);
+                                            if (conflict.length > 0) {
+                                                root.showToast("Shortcut " + combo + " already used by " + conflict);
+                                                return;
+                                            }
                                             const nextKb = Object.assign({}, root.keybindings);
                                             nextKb[root.capturingKeybindId] = combo;
                                             root.keybindings = nextKb;

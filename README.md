@@ -244,6 +244,8 @@ All action shortcuts below can be viewed and rebound live inside **Settings → 
 | `Ctrl + L` | Clear the search field | Yes |
 | `Ctrl + ,` | Open / close the Settings overlay | Yes |
 
+> To keep typing safe and uncluttered, shortcuts require `Ctrl` / `Alt` (or `Delete` / `Insert` / `F1–F12`) and duplicate bindings are blocked. Secondary item actions (Pin, Move Here, Run in Terminal, Inspect Info, and desktop-entry actions) remain clickable directly inside the right-hand preview drawer.
+
 ### CLI commands
 
 ```bash
@@ -288,7 +290,14 @@ Example:
   "clipboard_max_items": 200,
   "clipboard_watch": false,
   "clipboard_ttl_days": 7,
-  "plugins_enabled": true
+  "plugins_enabled": true,
+  "keybindings": {
+    "favorite": "Ctrl+F",
+    "hide": "Ctrl+H",
+    "delete": "Delete",
+    "clear": "Ctrl+L",
+    "settings": "Ctrl+,"
+  }
 }
 ```
 

@@ -26,10 +26,12 @@ from icons import IconResolver  # noqa: E402
 from orbid import (  # noqa: E402
     ORBIDaemon,
     ensure_config_initialized,
+    is_valid_keybind_combo,
     resolve_config_path,
     resolve_runtime_dir,
     resolve_sock_path,
     save_config,
+    validate_keybindings_map,
 )
 from providers import ProviderRouter  # noqa: E402
 from providers.calc import CalcProvider  # noqa: E402
@@ -233,6 +235,51 @@ class TestCtrlDAndActionAllowlists(unittest.TestCase):
         self.assertIn("startKeybindCapture", settings_qml)
         self.assertIn("resetKeybindings", settings_qml)
 
+    def test_keybinding_validation_blocks_bare_typing_keys_and_duplicates(self) -> None:
+        for good in ("Ctrl+F", "Alt+H", "Ctrl+Shift+D", "Ctrl+,", "Delete", "Insert", "F2", "F12"):
+            self.assertTrue(is_valid_keybind_combo(good), f"expected valid: {good}")
+        for bad in ("A", "a", "1", "Shift+A", "Backspace", "Space", ",", "", "Super+A", "Ctrl+UnknownKey"):
+            self.assertFalse(is_valid_keybind_combo(bad), f"expected invalid: {bad}")
+
+        ok, _ = validate_keybindings_map({"favorite": "Ctrl+F", "delete": "Delete"})
+        self.assertTrue(ok)
+        ok_dup, err_dup = validate_keybindings_map({"favorite": "Ctrl+F", "hide": "ctrl+f"})
+        self.assertFalse(ok_dup)
+        self.assertIn("Duplicate", err_dup)
+        ok_bare, _ = validate_keybindings_map({"delete": "A"})
+        self.assertFalse(ok_bare)
+
+    def test_qt6_qmllint_clean_when_installed(self) -> None:
+        qmllint = Path("/usr/lib/qt6/bin/qmllint")
+        if not qmllint.is_file():
+            self.skipTest("Qt6 qmllint not installed")
+        import subprocess
+        r1 = subprocess.run(
+            [
+                str(qmllint),
+                str(ROOT_DIR / "ui/components/ResultRow.qml"),
+                str(ROOT_DIR / "ui/components/PreviewDrawer.qml"),
+                str(ROOT_DIR / "ui/components/SettingsOverlay.qml"),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(r1.returncode, 0, r1.stdout + r1.stderr)
+        r2 = subprocess.run(
+            [
+                str(qmllint),
+                "--import", "disable",
+                "--unresolved-type", "disable",
+                "--missing-type", "disable",
+                "--unqualified", "disable",
+                "--uncreatable-type", "disable",
+                str(ROOT_DIR / "ui/shell.qml"),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
+
 
 class TestPluginSafeguards(unittest.TestCase):
     def setUp(self) -> None:
@@ -307,6 +354,18 @@ class TestDaemonSocketLifecycle(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(upd["ok"])
             self.assertEqual(stat.S_IMODE(cfg_path.stat().st_mode), 0o600)
 
+            # Invalid bare-letter keybinding must be rejected by daemon
+            bad_kb = await rpc({"cmd": "update_config", "patch": {"keybindings": {"delete": "A"}}})
+            self.assertFalse(bad_kb["ok"])
+            self.assertIn("Invalid keybinding", bad_kb.get("error", ""))
+
+            # Save failure must propagate ok=False instead of silently claiming success
+            with patch("orbid.save_config", side_effect=PermissionError("read-only")):
+                fail_upd = await rpc({"cmd": "update_config", "patch": {"border_anim": "orbit"}})
+                self.assertFalse(fail_upd["ok"])
+                self.assertIn("Failed to save config", fail_upd.get("error", ""))
+                self.assertEqual(daemon.config.get("border_anim"), "aura")
+
             clr = await rpc({"cmd": "clear_clipboard", "keep_pinned": False})
             self.assertTrue(clr["ok"])
 
@@ -341,6 +400,15 @@ class TestDaemonSocketLifecycle(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(stat.S_IMODE(init_p.stat().st_mode), 0o600)
                 self.assertEqual(resolve_sock_path(), sock_custom)
 
+            # Symlink parent directory must be rejected by resolve_sock_path
+            real_dir = Path(td) / "real"
+            real_dir.mkdir(mode=0o700)
+            link_dir = Path(td) / "link"
+            link_dir.symlink_to(real_dir)
+            with patch.dict(os.environ, {"ORBI_SOCK_PATH": str(link_dir / "orbi.sock")}, clear=False):
+                with self.assertRaises(RuntimeError):
+                    resolve_sock_path()
+
     async def test_clipboard_sensitivity_check_fails_closed(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)
@@ -349,16 +417,34 @@ class TestDaemonSocketLifecycle(unittest.IsolatedAsyncioTestCase):
                 prov = ClipboardProvider(db, {"clipboard_watch": True})
 
                 class FakeProc:
-                    def __init__(self, rc: int, out: bytes) -> None:
+                    def __init__(self, rc: int, out: bytes, hang: bool = False) -> None:
                         self.returncode = rc
                         self._out = out
+                        self._hang = hang
+                        self.killed = False
+                        self.waited = False
 
                     async def communicate(self):
+                        if self._hang:
+                            await asyncio.sleep(5.0)
                         return self._out, b""
+
+                    def kill(self) -> None:
+                        self.killed = True
+
+                    async def wait(self) -> int:
+                        self.waited = True
+                        return -9
 
                 # Non-zero exit -> fail closed (True)
                 with patch("providers.clipboard.asyncio.create_subprocess_exec", return_value=FakeProc(1, b"")):
                     self.assertTrue(await prov._is_sensitive_clipboard())
+                # Timeout -> kills & reaps subprocess and fails closed (True)
+                hanging = FakeProc(0, b"", hang=True)
+                with patch("providers.clipboard.asyncio.create_subprocess_exec", return_value=hanging):
+                    self.assertTrue(await prov._is_sensitive_clipboard())
+                self.assertTrue(hanging.killed)
+                self.assertTrue(hanging.waited)
                 # Exception / missing wl-paste -> fail closed (True)
                 with patch("providers.clipboard.asyncio.create_subprocess_exec", side_effect=OSError("missing")):
                     self.assertTrue(await prov._is_sensitive_clipboard())

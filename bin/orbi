@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ORBI — Unified CLI launcher & dmenu-compatible frontend
 # Usage:
-#   orbi [toggle]              Toggle the Command Palette (~5ms instant open)
+#   orbi [toggle]              Toggle the Command Palette
 #   orbi daemon                Start background daemon + resident Quickshell UI
 #   orbi clipboard|windows|calc|emoji|packages|plugins|shell|web
 #   orbi open <prefix>         Open pre-filled with any prefix (e.g. ":", "@", "=")
@@ -14,16 +14,31 @@ SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
 ROOT_DIR="$(cd "$(dirname "$SCRIPT_PATH")/.." && pwd)"
 DAEMON_PY="$ROOT_DIR/daemon/orbid.py"
 UI_DIR="$ROOT_DIR/ui"
-if [[ -n "${ORBI_RUNTIME_DIR:-}" && -d "${ORBI_RUNTIME_DIR}" && ! -L "${ORBI_RUNTIME_DIR}" ]]; then
+if [[ -n "${ORBI_RUNTIME_DIR:-}" && -d "${ORBI_RUNTIME_DIR}" && ! -L "${ORBI_RUNTIME_DIR}" && -O "${ORBI_RUNTIME_DIR}" ]]; then
     RUNTIME_DIR="${ORBI_RUNTIME_DIR}"
-elif [[ -n "${XDG_RUNTIME_DIR:-}" && -d "${XDG_RUNTIME_DIR}" && ! -L "${XDG_RUNTIME_DIR}" ]]; then
+elif [[ -n "${XDG_RUNTIME_DIR:-}" && -d "${XDG_RUNTIME_DIR}" && ! -L "${XDG_RUNTIME_DIR}" && -O "${XDG_RUNTIME_DIR}" ]]; then
     RUNTIME_DIR="${XDG_RUNTIME_DIR}"
 else
     RUNTIME_DIR="/tmp/orbi-$(id -u)"
+    if [[ -L "$RUNTIME_DIR" ]]; then
+        echo "Refusing symlink runtime directory: $RUNTIME_DIR" >&2
+        exit 1
+    fi
     mkdir -p -m 700 "$RUNTIME_DIR"
     chmod 700 "$RUNTIME_DIR" 2>/dev/null || true
 fi
-SOCK="${ORBI_SOCK_PATH:-$RUNTIME_DIR/orbi.sock}"
+
+if [[ -n "${ORBI_SOCK_PATH:-}" ]]; then
+    SOCK_PARENT="$(dirname "$ORBI_SOCK_PATH")"
+    if [[ -d "$SOCK_PARENT" && ! -L "$SOCK_PARENT" && -O "$SOCK_PARENT" && ! -L "$ORBI_SOCK_PATH" ]]; then
+        SOCK="$ORBI_SOCK_PATH"
+    else
+        echo "Refusing unsafe ORBI_SOCK_PATH: $ORBI_SOCK_PATH" >&2
+        exit 1
+    fi
+else
+    SOCK="$RUNTIME_DIR/orbi.sock"
+fi
 
 ORBI_CFG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/orbi"
 CFG_PATH="${ORBI_CONFIG_PATH:-$ORBI_CFG_DIR/config.json}"

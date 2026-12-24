@@ -72,6 +72,22 @@ class ClipboardProvider:
         self._procs.clear()
         self._tasks.clear()
 
+    async def _communicate_or_kill(
+        self, proc: asyncio.subprocess.Process, timeout: float
+    ) -> tuple[bytes, bytes]:
+        try:
+            return await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        except asyncio.TimeoutError:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+            try:
+                await proc.wait()
+            except Exception:
+                pass
+            raise
+
     async def _is_sensitive_clipboard(self) -> bool:
         """Check Wayland clipboard MIME types for password-manager hints.
         Fails CLOSED (returns True -> skip recording) whenever the check fails or times out."""
@@ -81,7 +97,7 @@ class ClipboardProvider:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL,
             )
-            out, _ = await asyncio.wait_for(p.communicate(), timeout=0.6)
+            out, _ = await self._communicate_or_kill(p, timeout=0.6)
             if p.returncode != 0 or not out:
                 return True
             types_low = out.decode("utf-8", errors="ignore").lower()
@@ -143,7 +159,7 @@ class ClipboardProvider:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL,
             )
-            out, _ = await asyncio.wait_for(p.communicate(), timeout=1.5)
+            out, _ = await self._communicate_or_kill(p, timeout=1.5)
             if p.returncode == 0 and out:
                 text = out.decode("utf-8", errors="replace")
                 self.db.add_clipboard_text(text)
@@ -161,7 +177,7 @@ class ClipboardProvider:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL,
             )
-            out, _ = await asyncio.wait_for(p.communicate(), timeout=2.5)
+            out, _ = await self._communicate_or_kill(p, timeout=2.5)
             if p.returncode == 0 and out and out.startswith(b"\x89PNG"):
                 self.db.add_clipboard_image(out, "image/png")
         except Exception:
