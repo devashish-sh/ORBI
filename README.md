@@ -39,24 +39,24 @@ The project is under active development. Compatibility, security hardening, pack
 ### Main launcher
 
 <p align="center">
-  <img src="assets/screenshots/orbi-main.png" alt="ORBI main launcher screenshot — placeholder" width="90%" />
+  <img src="assets/screenshots/orbi-main.svg" alt="ORBI main launcher screenshot — placeholder" width="90%" />
 </p>
 
 ### Live preview and search modes
 
 <p align="center">
-  <img src="assets/screenshots/orbi-preview.png" alt="ORBI live preview screenshot — placeholder" width="90%" />
+  <img src="assets/screenshots/orbi-preview.svg" alt="ORBI live preview screenshot — placeholder" width="90%" />
 </p>
 
 ### Settings and visual styles
 
 <p align="center">
-  <img src="assets/screenshots/orbi-settings.png" alt="ORBI settings screenshot — placeholder" width="90%" />
+  <img src="assets/screenshots/orbi-settings.svg" alt="ORBI settings screenshot — placeholder" width="90%" />
 </p>
 
 ### Demo video
 
-[Watch the ORBI feature walkthrough](VIDEO_URL_HERE)
+**Demo video coming soon.** A walkthrough will be linked here once a verified recording is available.
 
 Suggested walkthrough: open launcher → app search → preview pane → clipboard → calculator → window switcher → web bangs → plugin action → settings → close.
 
