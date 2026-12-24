@@ -285,10 +285,16 @@ class AppsProvider:
 
         cmd_str = app["exec"]
         if action.startswith("action:"):
+            matched = False
             for act in app["actions"]:
                 if act["id"] == action:
                     cmd_str = act["exec"]
+                    matched = True
                     break
+            if not matched:
+                return {"ok": False, "close": False, "error": f"Unknown app action: {action}"}
+        elif action not in ("default", "launch", "terminal"):
+            return {"ok": False, "close": False, "error": f"Unsupported app action: {action}"}
 
         try:
             argv = shlex.split(cmd_str)

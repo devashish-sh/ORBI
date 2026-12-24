@@ -141,10 +141,14 @@ class WebShellProvider:
                 )
         return items
 
-    def execute_web(self, item_id: str, _action: str = "open") -> dict:
+    def execute_web(self, item_id: str, action: str = "open") -> dict:
+        if action not in ("default", "open", "alt"):
+            return {"ok": False, "close": False, "error": f"Unsupported web action: {action}"}
         if item_id.startswith("web_hint:"):
             return {"ok": True, "close": False, "set_query": item_id.split(":", 1)[1]}
         url = item_id.split(":", 1)[1]
+        if not (url.startswith("https://") or url.startswith("http://")):
+            return {"ok": False, "close": False, "error": "Only http/https URLs are allowed"}
         browser = self.config.get("browser", "xdg-open")
         try:
             subprocess.Popen(
@@ -230,6 +234,8 @@ class WebShellProvider:
         ]
 
     def execute_shell(self, item_id: str, action: str = "run") -> dict:
+        if action not in ("default", "run", "alt", "term"):
+            return {"ok": False, "close": False, "error": f"Unsupported shell action: {action}"}
         if item_id == "shell_help":
             return {"ok": True, "close": False}
         in_term = item_id.startswith("shell_term:") or action in ("alt", "term")

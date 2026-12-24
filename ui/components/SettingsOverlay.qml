@@ -15,6 +15,7 @@ Rectangle {
     property string wordmarkSource: ""
     property bool showModeBar: true
     property bool showPreview: true
+    property bool clipboardWatch: false
     property string borderStyle: "minimal"
     property string borderAnim: "none"
     property string sortMode: "frequent"
@@ -24,6 +25,8 @@ Rectangle {
 
     signal toggleShowModeBar()
     signal toggleShowPreview()
+    signal toggleClipboardWatch()
+    signal clearClipboard()
     signal borderStylePicked(string style)
     signal borderAnimPicked(string anim)
     signal sortModePicked(string mode)
@@ -300,6 +303,83 @@ Rectangle {
                                     anchors.fill: parent
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: overlay.toggleShowPreview()
+                                }
+                            }
+                        }
+
+                        Rectangle { width: parent.width; height: 1; color: "#26262b" }
+
+                        // Toggle: Clipboard History Monitoring (Privacy / Opt-In) + Clear History
+                        Item {
+                            width: parent.width
+                            height: 24
+
+                            Text {
+                                anchors.left: parent.left
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "Clipboard History Monitoring"
+                                color: "#e5e7eb"
+                                font.family: "Manrope"
+                                font.pixelSize: 12
+                                font.weight: Font.Medium
+                            }
+
+                            Row {
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 8
+
+                                Rectangle {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: clearClipLbl.implicitWidth + 12
+                                    height: 20
+                                    radius: 6
+                                    color: clearClipMa.containsMouse ? "#3b1c22" : "#242429"
+                                    border.width: 1
+                                    border.color: clearClipMa.containsMouse ? "#f87171" : "#323238"
+
+                                    Text {
+                                        id: clearClipLbl
+                                        anchors.centerIn: parent
+                                        text: "Clear"
+                                        color: clearClipMa.containsMouse ? "#fca5a5" : "#a1a1aa"
+                                        font.family: "Manrope"
+                                        font.pixelSize: 10
+                                        font.weight: Font.DemiBold
+                                    }
+
+                                    MouseArea {
+                                        id: clearClipMa
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: overlay.clearClipboard()
+                                    }
+                                }
+
+                                Rectangle {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 38
+                                    height: 20
+                                    radius: 10
+                                    color: overlay.clipboardWatch ? overlay.accentColor : "#2c2c32"
+                                    Behavior on color { ColorAnimation { duration: 120 } }
+
+                                    Rectangle {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        x: overlay.clipboardWatch ? (parent.width - width - 3) : 3
+                                        width: 14
+                                        height: 14
+                                        radius: 7
+                                        color: "#ffffff"
+                                        Behavior on x { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                                    }
+
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: overlay.toggleClipboardWatch()
+                                    }
                                 }
                             }
                         }

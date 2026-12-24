@@ -31,6 +31,13 @@ def _human_bytes(n: int) -> str:
     return f"{n / (1024 * 1024):.1f} MB"
 
 
+SENSITIVE_MIME_HINTS = (
+    "x-kde-passwordmanagerhint",
+    "application/x-password",
+    "x-password",
+)
+
+
 class ClipboardProvider:
     def __init__(self, db: StateDB, config: dict) -> None:
         self.db = db
@@ -39,12 +46,20 @@ class ClipboardProvider:
         self._procs: list[asyncio.subprocess.Process] = []
 
     async def start_watchers(self) -> None:
-        if not self.config.get("clipboard_watch", True):
+        if self._tasks:
+            return
+        if not self.config.get("clipboard_watch", False):
             return
         if not shutil.which("wl-paste"):
             return
         self._tasks.append(asyncio.create_task(self._watch_text()))
         self._tasks.append(asyncio.create_task(self._watch_image()))
+
+    async def sync_watchers(self) -> None:
+        if self.config.get("clipboard_watch", False):
+            await self.start_watchers()
+        else:
+            await self.stop_watchers()
 
     async def stop_watchers(self) -> None:
         for p in self._procs:
@@ -56,6 +71,21 @@ class ClipboardProvider:
             t.cancel()
         self._procs.clear()
         self._tasks.clear()
+
+    async def _is_sensitive_clipboard(self) -> bool:
+        try:
+            p = await asyncio.create_subprocess_exec(
+                "wl-paste", "--list-types",
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            out, _ = await asyncio.wait_for(p.communicate(), timeout=0.6)
+            if p.returncode != 0 or not out:
+                return False
+            types_low = out.decode("utf-8", errors="ignore").lower()
+            return any(hint in types_low for hint in SENSITIVE_MIME_HINTS)
+        except Exception:
+            return False
 
     async def _watch_text(self) -> None:
         # Runs a tiny helper loop triggered by wl-paste --watch whenever clipboard changes
@@ -101,6 +131,10 @@ class ClipboardProvider:
                 await asyncio.sleep(2.0)
 
     async def _capture_current_text(self) -> None:
+        if not self.config.get("clipboard_watch", False):
+            return
+        if await self._is_sensitive_clipboard():
+            return
         try:
             p = await asyncio.create_subprocess_exec(
                 "wl-paste", "--no-newline", "--type", "text",
@@ -115,6 +149,10 @@ class ClipboardProvider:
             pass
 
     async def _capture_current_image(self) -> None:
+        if not self.config.get("clipboard_watch", False):
+            return
+        if await self._is_sensitive_clipboard():
+            return
         try:
             p = await asyncio.create_subprocess_exec(
                 "wl-paste", "--type", "image/png",
@@ -147,6 +185,27 @@ class ClipboardProvider:
             results.sort(key=lambda x: (-int(x[1]["pinned"]), -x[0], -x[1]["created_at"]))
 
         out = [self._to_result(r) for _, r in results[:limit]]
+        if not self.config.get("clipboard_watch", False) and not q:
+            out.insert(
+                0,
+                {
+                    "id": "clip:paused",
+                    "provider": "clipboard",
+                    "title": "Clipboard monitoring is paused (opt-in)",
+                    "subtitle": "Enable 'Clipboard History Monitoring' in Settings to record new copies",
+                    "badge": "PAUSED",
+                    "icon_path": "",
+                    "glyph": "󰏤",
+                    "preview": {
+                        "type": "text",
+                        "title": "Clipboard Monitoring Paused",
+                        "subtitle": "Privacy protection active",
+                        "body": "ORBI will not record new clipboard entries until you enable Clipboard History Monitoring in Settings.",
+                        "meta": [["Status", "Paused (opt-in)"]],
+                        "actions": [],
+                    },
+                },
+            )
         if rows and (not q or fuzzy_score(q, "clear clipboard history") > 0):
             out.append(
                 {
@@ -237,7 +296,13 @@ class ClipboardProvider:
         }
 
     def execute(self, item_id: str, action: str = "copy") -> dict:
+        if action not in ("default", "copy", "pin", "alt", "delete"):
+            return {"ok": False, "close": False, "error": f"Unsupported clipboard action: {action}"}
+        if item_id == "clip:paused":
+            return {"ok": True, "close": False}
         if item_id == "clip:clear":
+            if action == "delete":
+                return {"ok": False, "close": False}
             self.db.clear_clipboard(keep_pinned=(action != "alt"))
             return {"ok": True, "close": False, "refresh": True, "toast": "Clipboard history cleared"}
 

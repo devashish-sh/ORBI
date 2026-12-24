@@ -8,6 +8,55 @@ import operator
 import re
 import subprocess
 
+MAX_EXPR_LEN = 200
+MAX_AST_DEPTH = 24
+MAX_AST_NODES = 128
+MAX_FACTORIAL = 170
+MAX_SHIFT = 256
+MAX_POW_EXPONENT = 1000
+MAX_INT_BITS = 2048
+
+
+def _safe_factorial(x: float | int) -> int:
+    if isinstance(x, bool) or not isinstance(x, (int, float)):
+        raise ValueError("Invalid factorial argument")
+    if isinstance(x, float) and not x.is_integer():
+        raise ValueError("Factorial requires an integer")
+    n = int(x)
+    if n < 0 or n > MAX_FACTORIAL:
+        raise ValueError(f"Factorial out of range (0..{MAX_FACTORIAL})")
+    return math.factorial(n)
+
+
+def _safe_pow(left: float | int, right: float | int) -> float | int:
+    if isinstance(right, bool) or isinstance(left, bool):
+        raise ValueError("Boolean operands not allowed")
+    if abs(right) > MAX_POW_EXPONENT:
+        raise ValueError("Exponent too large")
+    if isinstance(left, int) and isinstance(right, int) and right > 0 and abs(left) > 1:
+        if left.bit_length() * right > MAX_INT_BITS:
+            raise ValueError("Power result too large")
+    return operator.pow(left, right)
+
+
+def _safe_lshift(left: float | int, right: float | int) -> int:
+    if not isinstance(left, int) or not isinstance(right, int) or isinstance(left, bool) or isinstance(right, bool):
+        raise ValueError("Bit shift requires integers")
+    if right < 0 or right > MAX_SHIFT:
+        raise ValueError(f"Shift out of range (0..{MAX_SHIFT})")
+    if left.bit_length() + right > MAX_INT_BITS:
+        raise ValueError("Shift result too large")
+    return left << right
+
+
+def _safe_rshift(left: float | int, right: float | int) -> int:
+    if not isinstance(left, int) or not isinstance(right, int) or isinstance(left, bool) or isinstance(right, bool):
+        raise ValueError("Bit shift requires integers")
+    if right < 0 or right > MAX_SHIFT:
+        raise ValueError(f"Shift out of range (0..{MAX_SHIFT})")
+    return left >> right
+
+
 SAFE_OPS = {
     ast.Add: operator.add,
     ast.Sub: operator.sub,
@@ -15,12 +64,12 @@ SAFE_OPS = {
     ast.Div: operator.truediv,
     ast.FloorDiv: operator.floordiv,
     ast.Mod: operator.mod,
-    ast.Pow: operator.pow,
+    ast.Pow: _safe_pow,
     ast.BitXor: operator.xor,
     ast.BitAnd: operator.and_,
     ast.BitOr: operator.or_,
-    ast.LShift: operator.lshift,
-    ast.RShift: operator.rshift,
+    ast.LShift: _safe_lshift,
+    ast.RShift: _safe_rshift,
 }
 SAFE_UNARY = {
     ast.UAdd: operator.pos,
@@ -47,8 +96,8 @@ SAFE_FUNCS = {
     "round": round,
     "floor": math.floor,
     "ceil": math.ceil,
-    "fact": lambda x: math.factorial(int(x)),
-    "pow": pow,
+    "fact": _safe_factorial,
+    "pow": _safe_pow,
     "min": min,
     "max": max,
     "rad": math.radians,
@@ -103,10 +152,26 @@ def _fmt_num(val: float | int) -> str:
     return f"{val:.10g}"
 
 
-def _eval_node(node: ast.AST) -> float | int:
+def _validate_ast_limits(tree: ast.AST) -> None:
+    nodes = 0
+    stack: list[tuple[ast.AST, int]] = [(tree, 0)]
+    while stack:
+        node, depth = stack.pop()
+        nodes += 1
+        if depth > MAX_AST_DEPTH:
+            raise ValueError("Expression nesting too deep")
+        if nodes > MAX_AST_NODES:
+            raise ValueError("Expression too complex")
+        for child in ast.iter_child_nodes(node):
+            stack.append((child, depth + 1))
+
+
+def _eval_node(node: ast.AST, depth: int = 0) -> float | int:
+    if depth > MAX_AST_DEPTH:
+        raise ValueError("Expression nesting too deep")
     if isinstance(node, ast.Expression):
-        return _eval_node(node.body)
-    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+        return _eval_node(node.body, depth + 1)
+    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
         return node.value
     if isinstance(node, ast.Name):
         key = node.id.lower()
@@ -114,18 +179,18 @@ def _eval_node(node: ast.AST) -> float | int:
             return SAFE_CONSTS[key]
         raise ValueError(f"Unknown symbol: {node.id}")
     if isinstance(node, ast.UnaryOp) and type(node.op) in SAFE_UNARY:
-        return SAFE_UNARY[type(node.op)](_eval_node(node.operand))
+        return SAFE_UNARY[type(node.op)](_eval_node(node.operand, depth + 1))
     if isinstance(node, ast.BinOp) and type(node.op) in SAFE_OPS:
-        left = _eval_node(node.left)
-        right = _eval_node(node.right)
-        if isinstance(node.op, ast.Pow) and abs(right) > 1000:
-            raise ValueError("Exponent too large")
+        left = _eval_node(node.left, depth + 1)
+        right = _eval_node(node.right, depth + 1)
         return SAFE_OPS[type(node.op)](left, right)
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+        if node.keywords or len(node.args) > 8:
+            raise ValueError("Invalid function call")
         fn = SAFE_FUNCS.get(node.func.id.lower())
         if fn is None:
             raise ValueError(f"Unknown function: {node.func.id}")
-        args = [_eval_node(a) for a in node.args]
+        args = [_eval_node(a, depth + 1) for a in node.args]
         return fn(*args)
     raise ValueError("Unsupported expression")
 
@@ -167,6 +232,16 @@ def _try_unit_convert(expr: str) -> tuple[str, str, list[list[str]]] | None:
 class CalcProvider:
     def evaluate(self, raw_expr: str, explicit: bool = False) -> list[dict]:
         expr = raw_expr.strip()
+        if len(expr) > MAX_EXPR_LEN:
+            return []
+        depth = 0
+        for ch in expr:
+            if ch == "(":
+                depth += 1
+                if depth > MAX_AST_DEPTH:
+                    return []
+            elif ch == ")":
+                depth = max(0, depth - 1)
         if not expr:
             if explicit:
                 return [
@@ -238,7 +313,10 @@ class CalcProvider:
         cleaned = expr.replace("^", "**").replace("×", "*").replace("÷", "/")
         try:
             tree = ast.parse(cleaned, mode="eval")
+            _validate_ast_limits(tree)
             val = _eval_node(tree)
+            if isinstance(val, int) and val.bit_length() > MAX_INT_BITS:
+                return []
             ans = _fmt_num(val)
             meta = [["Expression", expr], ["Result", ans]]
             if isinstance(val, int) or (isinstance(val, float) and val.is_integer() and abs(val) < 1e12):
@@ -269,7 +347,9 @@ class CalcProvider:
             },
         }
 
-    def execute(self, item_id: str, _action: str = "copy") -> dict:
+    def execute(self, item_id: str, action: str = "copy") -> dict:
+        if action not in ("default", "copy", "alt"):
+            return {"ok": False, "close": False, "error": f"Unsupported calculator action: {action}"}
         if item_id == "calc:help":
             return {"ok": True, "close": False}
         val = item_id.split(":", 1)[1]

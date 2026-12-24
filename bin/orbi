@@ -14,7 +14,13 @@ SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
 ROOT_DIR="$(cd "$(dirname "$SCRIPT_PATH")/.." && pwd)"
 DAEMON_PY="$ROOT_DIR/daemon/orbid.py"
 UI_DIR="$ROOT_DIR/ui"
-SOCK="${XDG_RUNTIME_DIR:-/tmp}/orbi.sock"
+if [[ -n "${XDG_RUNTIME_DIR:-}" && -d "${XDG_RUNTIME_DIR}" && ! -L "${XDG_RUNTIME_DIR}" ]]; then
+    RUNTIME_DIR="${XDG_RUNTIME_DIR}"
+else
+    RUNTIME_DIR="/tmp/orbi-$(id -u)"
+    mkdir -p -m 700 "$RUNTIME_DIR"
+fi
+SOCK="$RUNTIME_DIR/orbi.sock"
 
 send_json() {
     python3 - "$SOCK" "$1" <<'PY'

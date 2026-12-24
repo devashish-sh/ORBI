@@ -18,14 +18,26 @@ ShellRoot {
         const s = Quickshell.shellDir;
         return s.endsWith("/ui") ? s.slice(0, -3) : s;
     }
-    readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR") || "/tmp"
+    readonly property string runtimeDir: {
+        const xdg = Quickshell.env("XDG_RUNTIME_DIR");
+        if (xdg && xdg.length > 0) return xdg;
+        const uid = Quickshell.env("UID") || Quickshell.env("USER") || "user";
+        return "/tmp/orbi-" + uid;
+    }
     readonly property string sockPath: runtimeDir + "/orbi.sock"
+    readonly property string configPath: {
+        const xdgCfg = Quickshell.env("XDG_CONFIG_HOME");
+        if (xdgCfg && xdgCfg.length > 0) return xdgCfg + "/orbi/config.json";
+        const home = Quickshell.env("HOME");
+        if (home && home.length > 0) return home + "/.config/orbi/config.json";
+        return rootDir + "/config.json";
+    }
     readonly property string iconSource: "file://" + rootDir + "/assets/icon.png"
     readonly property string wordmarkSource: "file://" + rootDir + "/assets/wordmark.png"
 
     FileView {
         id: configFile
-        path: root.rootDir + "/config.json"
+        path: root.configPath
         watchChanges: true
         onFileChanged: reload()
 
@@ -34,6 +46,7 @@ ShellRoot {
             property string accent_color: "#6e8b23"
             property bool show_preview: true
             property bool show_mode_bar: true
+            property bool clipboard_watch: false
             property string border_style: "minimal"
             property string border_anim: "none"
             property string sort_mode: "frequent"
@@ -47,6 +60,7 @@ ShellRoot {
     // Local reactive mirrors for instant zero-lag toggles (also persisted via daemon update_config)
     property bool showModeBar: cfg.show_mode_bar
     property bool showPreview: cfg.show_preview
+    property bool clipboardWatch: cfg.clipboard_watch
     property string borderStyle: cfg.border_style || "minimal"
     property string borderAnim: (cfg.border_anim === "blob" || cfg.border_anim === "mist") ? "aura" : (cfg.border_anim || "none")
     property string sortMode: cfg.sort_mode || "frequent"
@@ -58,6 +72,7 @@ ShellRoot {
         target: cfg
         function onShow_mode_barChanged() { root.showModeBar = cfg.show_mode_bar; }
         function onShow_previewChanged() { root.showPreview = cfg.show_preview; }
+        function onClipboard_watchChanged() { root.clipboardWatch = cfg.clipboard_watch; }
         function onBorder_styleChanged() { root.borderStyle = cfg.border_style || "minimal"; }
         function onBorder_animChanged() {
             const v = cfg.border_anim || "none";
@@ -831,9 +846,11 @@ ShellRoot {
                                         if (root.selectedItem && root.selectedItem.provider === "apps") {
                                             root.triggerAction("hide");
                                         }
-                                    } else if ((ctrl && event.key === Qt.Key_D) || (event.key === Qt.Key_Delete && searchInput.cursorPosition === searchInput.text.length && (root.modeId === "clipboard" || root.modeId === "windows"))) {
-                                        event.accepted = true;
-                                        root.triggerAction("delete");
+                                    } else if ((ctrl && event.key === Qt.Key_D) || (event.key === Qt.Key_Delete && searchInput.cursorPosition === searchInput.text.length)) {
+                                        if (root.selectedItem && (root.selectedItem.provider === "clipboard" || root.selectedItem.provider === "windows")) {
+                                            event.accepted = true;
+                                            root.triggerAction("delete");
+                                        }
                                     } else if (ctrl && event.key === Qt.Key_L) {
                                         event.accepted = true;
                                         searchInput.text = "";
@@ -1464,6 +1481,7 @@ ShellRoot {
                 wordmarkSource: root.wordmarkSource
                 showModeBar: root.showModeBar
                 showPreview: root.showPreview
+                clipboardWatch: root.clipboardWatch
                 borderStyle: root.borderStyle
                 borderAnim: root.borderAnim
                 sortMode: root.sortMode
@@ -1477,6 +1495,14 @@ ShellRoot {
                 onToggleShowPreview: {
                     root.showPreview = !root.showPreview;
                     root.saveConfigPatch({ show_preview: root.showPreview });
+                }
+                onToggleClipboardWatch: {
+                    root.clipboardWatch = !root.clipboardWatch;
+                    root.saveConfigPatch({ clipboard_watch: root.clipboardWatch });
+                    root.showToast(root.clipboardWatch ? "Clipboard monitoring enabled" : "Clipboard monitoring paused");
+                }
+                onClearClipboard: {
+                    root.sendMsg({ cmd: "clear_clipboard", keep_pinned: false });
                 }
                 onBorderStylePicked: st => {
                     root.borderStyle = st;

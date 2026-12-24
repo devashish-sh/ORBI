@@ -10,21 +10,47 @@ import sqlite3
 import time
 
 
+def _chmod_safe(path: Path, mode: int) -> None:
+    try:
+        if path.exists() and not path.is_symlink():
+            os.chmod(path, mode)
+    except OSError:
+        pass
+
+
 class StateDB:
-    def __init__(self, data_dir: Path, cache_dir: Path, max_clipboard: int = 200) -> None:
+    def __init__(
+        self,
+        data_dir: Path,
+        cache_dir: Path,
+        max_clipboard: int = 200,
+        clipboard_ttl_days: int = 0,
+    ) -> None:
         self.data_dir = data_dir
         self.cache_dir = cache_dir
         self.clip_img_dir = cache_dir / "clipboard"
-        self.max_clipboard = max_clipboard
+        self.max_clipboard = max(1, int(max_clipboard))
+        self.clipboard_ttl_days = max(0, int(clipboard_ttl_days))
 
-        self.data_dir.mkdir(parents=True, exist_ok=True)
-        self.clip_img_dir.mkdir(parents=True, exist_ok=True)
+        self.data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.cache_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.clip_img_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        _chmod_safe(self.data_dir, 0o700)
+        _chmod_safe(self.cache_dir, 0o700)
+        _chmod_safe(self.clip_img_dir, 0o700)
 
-        self.conn = sqlite3.connect(str(self.data_dir / "state.db"), check_same_thread=False)
+        self.db_path = self.data_dir / "state.db"
+        self.conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA synchronous=NORMAL")
         self._init_schema()
+        self._harden_db_files()
+        self.prune_expired_clipboard()
+
+    def _harden_db_files(self) -> None:
+        for suffix in ("", "-wal", "-shm"):
+            _chmod_safe(Path(f"{self.db_path}{suffix}"), 0o600)
 
     def _init_schema(self) -> None:
         self.conn.executescript(
@@ -158,7 +184,9 @@ class StateDB:
         if not img_path.exists():
             tmp = img_path.with_suffix(".tmp")
             tmp.write_bytes(png_bytes)
+            _chmod_safe(tmp, 0o600)
             os.replace(tmp, img_path)
+        _chmod_safe(img_path, 0o600)
         kb = len(png_bytes) / 1024.0
         size_str = f"{kb / 1024:.1f} MB" if kb >= 1024 else f"{kb:.0f} KB"
         preview = label or f"Image ({ext.upper()} · {size_str})"
@@ -178,6 +206,7 @@ class StateDB:
         return cur.lastrowid
 
     def list_clipboard(self, limit: int = 80) -> list[dict]:
+        self.prune_expired_clipboard()
         rows = self.conn.execute(
             """
             SELECT id, kind, text, image_path, preview, mime, pinned, size_bytes, created_at
@@ -226,7 +255,31 @@ class StateDB:
         self.conn.execute(f"DELETE FROM clipboard {where}")
         self.conn.commit()
 
+    def prune_expired_clipboard(self) -> int:
+        """Delete unpinned clipboard items older than clipboard_ttl_days (if > 0)."""
+        if self.clipboard_ttl_days <= 0:
+            return 0
+        cutoff = time.time() - (self.clipboard_ttl_days * 86400.0)
+        rows = self.conn.execute(
+            "SELECT id, image_path FROM clipboard WHERE pinned = 0 AND created_at < ?",
+            (cutoff,),
+        ).fetchall()
+        if not rows:
+            return 0
+        ids = []
+        for r in rows:
+            ids.append((r["id"],))
+            if r["image_path"]:
+                try:
+                    Path(r["image_path"]).unlink(missing_ok=True)
+                except OSError:
+                    pass
+        self.conn.executemany("DELETE FROM clipboard WHERE id = ?", ids)
+        self.conn.commit()
+        return len(ids)
+
     def _prune_clipboard(self) -> None:
+        self.prune_expired_clipboard()
         rows = self.conn.execute(
             """
             SELECT id, image_path FROM clipboard

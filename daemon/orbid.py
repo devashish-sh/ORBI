@@ -15,6 +15,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import stat
 import sys
 import uuid
 
@@ -27,15 +28,50 @@ from icons import IconResolver  # noqa: E402
 from providers import ProviderRouter  # noqa: E402
 
 
-RUNTIME_DIR = Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp")
+def resolve_runtime_dir() -> Path:
+    """Return a secure per-user 0700 runtime directory (never a shared world-writable /tmp root)."""
+    uid = os.getuid()
+    xdg = os.environ.get("XDG_RUNTIME_DIR")
+    if xdg:
+        p = Path(xdg)
+        try:
+            st = p.lstat()
+            if stat.S_ISDIR(st.st_mode) and not p.is_symlink() and st.st_uid == uid:
+                return p
+        except OSError:
+            pass
+    fallback = Path("/tmp") / f"orbi-{uid}"
+    if fallback.is_symlink():
+        raise RuntimeError(f"Refusing symlink runtime directory: {fallback}")
+    fallback.mkdir(parents=True, exist_ok=True, mode=0o700)
+    st = fallback.lstat()
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != uid:
+        raise RuntimeError(f"Unsafe runtime directory ownership: {fallback}")
+    os.chmod(fallback, 0o700)
+    return fallback
+
+
+def resolve_config_path() -> Path:
+    """Prefer standard XDG config path (~/.config/orbi/config.json), keeping checkout fallback."""
+    xdg_cfg = Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config")) / "orbi"
+    return xdg_cfg / "config.json"
+
+
+RUNTIME_DIR = resolve_runtime_dir()
 SOCK_PATH = RUNTIME_DIR / "orbi.sock"
 DATA_DIR = Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local/share")) / "orbi"
 CACHE_DIR = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache")) / "orbi"
-CONFIG_PATH = ROOT_DIR / "config.json"
+CONFIG_PATH = resolve_config_path()
 
 
-def load_config() -> dict:
-    for p in (CONFIG_PATH, ROOT_DIR / "config.example.json"):
+def load_config(config_path: Path | None = None) -> dict:
+    primary = config_path or CONFIG_PATH
+    candidates = [primary]
+    checkout_cfg = ROOT_DIR / "config.json"
+    if checkout_cfg.resolve() != primary.resolve():
+        candidates.append(checkout_cfg)
+    candidates.append(ROOT_DIR / "config.example.json")
+    for p in candidates:
         if p.is_file():
             try:
                 return json.loads(p.read_text(encoding="utf-8"))
@@ -44,10 +80,33 @@ def load_config() -> dict:
     return {}
 
 
+def save_config(cfg: dict, config_path: Path | None = None) -> None:
+    target = config_path or CONFIG_PATH
+    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    tmp = target.with_suffix(".tmp")
+    tmp.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, target)
+    os.chmod(target, 0o600)
+
+
 class ORBIDaemon:
-    def __init__(self) -> None:
-        self.config = load_config()
-        self.db = StateDB(DATA_DIR, CACHE_DIR, max_clipboard=int(self.config.get("clipboard_max_items", 200)))
+    def __init__(
+        self,
+        sock_path: Path | None = None,
+        data_dir: Path | None = None,
+        cache_dir: Path | None = None,
+        config_path: Path | None = None,
+    ) -> None:
+        self.sock_path = sock_path or SOCK_PATH
+        self.config_path = config_path or CONFIG_PATH
+        self.config = load_config(self.config_path)
+        self.db = StateDB(
+            data_dir or DATA_DIR,
+            cache_dir or CACHE_DIR,
+            max_clipboard=int(self.config.get("clipboard_max_items", 200)),
+            clipboard_ttl_days=int(self.config.get("clipboard_ttl_days", 0)),
+        )
         self.icons = IconResolver()
         self.router = ProviderRouter(ROOT_DIR, self.db, self.icons, self.config)
 
@@ -140,13 +199,30 @@ class ORBIDaemon:
                     if isinstance(patch, dict):
                         self.config.update(patch)
                         try:
-                            tmp = CONFIG_PATH.with_suffix(".tmp")
-                            tmp.write_text(json.dumps(self.config, indent=2) + "\n", encoding="utf-8")
-                            os.replace(tmp, CONFIG_PATH)
+                            save_config(self.config, self.config_path)
                         except Exception:
                             pass
+                        self.db.max_clipboard = max(1, int(self.config.get("clipboard_max_items", 200)))
+                        self.db.clipboard_ttl_days = max(0, int(self.config.get("clipboard_ttl_days", 0)))
                         self.router.reload_config(self.config)
+                        if "clipboard_watch" in patch:
+                            await self.router.clipboard.sync_watchers()
                     await self.send_line(writer, {"event": "config_updated", "ok": True})
+                    continue
+
+                if cmd == "clear_clipboard":
+                    keep_pinned = bool(msg.get("keep_pinned", False))
+                    self.db.clear_clipboard(keep_pinned=keep_pinned)
+                    await self.send_line(
+                        writer,
+                        {
+                            "event": "exec_result",
+                            "ok": True,
+                            "close": False,
+                            "refresh": True,
+                            "toast": "Unpinned clipboard cleared" if keep_pinned else "All clipboard history cleared",
+                        },
+                    )
                     continue
 
                 if cmd == "list_hidden":
@@ -177,7 +253,7 @@ class ORBIDaemon:
                     continue
 
                 if cmd == "rescan":
-                    self.config = load_config()
+                    self.config = load_config(self.config_path)
                     self.router.reload_config(self.config)
                     await asyncio.to_thread(self.icons.rebuild)
                     await asyncio.to_thread(self.router.apps.rescan)
@@ -237,16 +313,26 @@ class ORBIDaemon:
                 pass
 
     async def run(self) -> None:
-        if SOCK_PATH.exists():
-            SOCK_PATH.unlink(missing_ok=True)
-        self.server = await asyncio.start_unix_server(self.handle_client, path=str(SOCK_PATH), limit=4 * 1024 * 1024)
-        os.chmod(SOCK_PATH, 0o600)
+        if self.sock_path.is_symlink():
+            raise RuntimeError(f"Refusing symlink socket path: {self.sock_path}")
+        if self.sock_path.exists():
+            st = self.sock_path.lstat()
+            if st.st_uid != os.getuid():
+                raise RuntimeError(f"Refusing socket not owned by current user: {self.sock_path}")
+            self.sock_path.unlink(missing_ok=True)
+        self.server = await asyncio.start_unix_server(
+            self.handle_client, path=str(self.sock_path), limit=4 * 1024 * 1024
+        )
+        os.chmod(self.sock_path, 0o600)
 
         await self.router.clipboard.start_watchers()
 
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGINT, signal.SIGTERM):
-            loop.add_signal_handler(sig, self._stop_event.set)
+            try:
+                loop.add_signal_handler(sig, self._stop_event.set)
+            except (NotImplementedError, RuntimeError):
+                pass
 
         await self._stop_event.wait()
 
@@ -254,7 +340,7 @@ class ORBIDaemon:
         if self.server:
             self.server.close()
             await self.server.wait_closed()
-        SOCK_PATH.unlink(missing_ok=True)
+        self.sock_path.unlink(missing_ok=True)
 
 
 def main() -> None:

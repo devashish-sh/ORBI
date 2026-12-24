@@ -11,7 +11,9 @@
   "show_mode_bar": true,
   "enabled_tabs": ["apps", "favorites", "clipboard", "windows", "calc", "emoji", "web", "shell", "packages", "plugins"],
   "clipboard_max_items": 200,
-  "clipboard_watch": true,
+  "clipboard_watch": false,
+  "clipboard_ttl_days": 7,
+  "plugins_enabled": true,
   "default_web_engine": "https://www.google.com/search?q={query}",
   "web_bangs": {
     "g":   { "name": "Google",     "url": "https://www.google.com/search?q={query}" },

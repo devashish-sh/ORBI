@@ -92,6 +92,8 @@ class WindowsProvider:
         return results
 
     def execute(self, item_id: str, action: str = "focus") -> dict:
+        if action not in ("default", "focus", "move", "alt", "delete"):
+            return {"ok": False, "close": False, "error": f"Unsupported window action: {action}"}
         addr = item_id.split(":", 1)[1]
         try:
             if action == "delete":

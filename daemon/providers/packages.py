@@ -2,10 +2,19 @@
 
 from __future__ import annotations
 
+import re
+import shlex
 import shutil
 import subprocess
 
 from terminal import build_shell_hold_argv
+
+# Official Arch Linux / ALPM package name pattern (must not start with '-')
+VALID_PKG_NAME_RE = re.compile(r"^[a-z0-9@._+][a-z0-9@._+-]{0,127}$")
+
+
+def is_valid_package_name(name: str) -> bool:
+    return bool(VALID_PKG_NAME_RE.fullmatch(name))
 
 
 class PackagesProvider:
@@ -134,6 +143,8 @@ class PackagesProvider:
         return out[:limit]
 
     def execute(self, item_id: str, action: str = "install") -> dict:
+        if action not in ("default", "install", "info", "alt"):
+            return {"ok": False, "close": False, "error": f"Unsupported package action: {action}"}
         if item_id in ("pkg_help", "pkg_none"):
             return {"ok": True, "close": False}
         try:
@@ -141,14 +152,18 @@ class PackagesProvider:
             _repo, name = repo_name.split("/", 1)
             installed = inst_flag == "1"
         except ValueError:
-            return {"ok": False, "error": "Invalid package id"}
+            return {"ok": False, "close": False, "error": "Invalid package id"}
 
+        if not is_valid_package_name(name):
+            return {"ok": False, "close": False, "error": f"Rejected unsafe package name: {name!r}"}
+
+        quoted = shlex.quote(name)
         if action in ("info", "alt"):
-            cmd = f"pacman -Si {name} || pacman -Qi {name}"
+            cmd = f"pacman -Si -- {quoted} || pacman -Qi -- {quoted}"
         elif installed:
-            cmd = f"sudo pacman -Rns {name}"
+            cmd = f"sudo pacman -Rns -- {quoted}"
         else:
-            cmd = f"{self.helper} -S {name}" if self.helper else f"sudo pacman -S {name}"
+            cmd = f"{self.helper} -S -- {quoted}" if self.helper else f"sudo pacman -S -- {quoted}"
 
         try:
             subprocess.Popen(

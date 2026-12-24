@@ -208,7 +208,9 @@ class EmojiProvider:
             )
         return out
 
-    def execute(self, item_id: str, _action: str = "copy") -> dict:
+    def execute(self, item_id: str, action: str = "copy") -> dict:
+        if action not in ("default", "copy", "alt"):
+            return {"ok": False, "close": False, "error": f"Unsupported emoji action: {action}"}
         glyph = item_id.split(":", 1)[1]
         try:
             p = subprocess.Popen(

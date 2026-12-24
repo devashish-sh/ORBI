@@ -25,7 +25,7 @@ class ProviderRouter:
         self.emoji = EmojiProvider()
         self.web_shell = WebShellProvider(config)
         self.packages = PackagesProvider(config)
-        self.plugins = PluginsProvider(root_dir / "plugins")
+        self.plugins = PluginsProvider(root_dir / "plugins", config)
 
     def reload_config(self, config: dict) -> None:
         self.config = config
@@ -33,6 +33,8 @@ class ProviderRouter:
         self.clipboard.config = config
         self.web_shell.config = config
         self.packages.config = config
+        self.plugins.config = config
+        self.plugins.discover()
 
     def query(self, raw_text: str, sort_mode: str | None = None) -> tuple[dict, list[dict]]:
         text = raw_text or ""

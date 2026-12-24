@@ -1,0 +1,314 @@
+"""Automated unit, security, and daemon lifecycle tests for ORBI.
+
+Run with:
+    python3 -m unittest discover -s tests -v
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+from pathlib import Path
+import stat
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+DAEMON_DIR = ROOT_DIR / "daemon"
+sys.path.insert(0, str(DAEMON_DIR))
+
+from db import StateDB  # noqa: E402
+from icons import IconResolver  # noqa: E402
+from orbid import ORBIDaemon, resolve_runtime_dir, save_config  # noqa: E402
+from providers import ProviderRouter  # noqa: E402
+from providers.calc import CalcProvider  # noqa: E402
+from providers.packages import PackagesProvider, is_valid_package_name  # noqa: E402
+from providers.plugins import PluginsProvider  # noqa: E402
+from providers.web_shell import WebShellProvider  # noqa: E402
+
+
+class TestStateDBPermissionsAndRetention(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self.tmp.name)
+        self.data_dir = self.base / "data"
+        self.cache_dir = self.base / "cache"
+        self.db = StateDB(self.data_dir, self.cache_dir, max_clipboard=5, clipboard_ttl_days=7)
+
+    def tearDown(self) -> None:
+        self.db.conn.close()
+        self.tmp.cleanup()
+
+    def test_restrictive_permissions_on_dirs_db_and_images(self) -> None:
+        self.assertEqual(stat.S_IMODE(self.data_dir.stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE(self.cache_dir.stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE((self.cache_dir / "clipboard").stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE((self.data_dir / "state.db").stat().st_mode), 0o600)
+
+        fake_png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+        cid = self.db.add_clipboard_image(fake_png, "image/png")
+        self.assertIsNotNone(cid)
+        item = self.db.get_clipboard_item(cid)
+        assert item is not None
+        img_path = Path(item["image_path"])
+        self.assertTrue(img_path.is_file())
+        self.assertEqual(stat.S_IMODE(img_path.stat().st_mode), 0o600)
+
+    def test_favorites_hidden_and_frecency(self) -> None:
+        self.assertTrue(self.db.toggle_favorite("app:firefox"))
+        self.assertIn("app:firefox", self.db.get_favorites())
+        self.assertFalse(self.db.toggle_favorite("app:firefox"))
+        self.assertNotIn("app:firefox", self.db.get_favorites())
+
+        self.db.hide_app("app:foo")
+        self.assertIn("app:foo", self.db.get_hidden())
+        self.db.unhide_app("app:foo")
+        self.assertNotIn("app:foo", self.db.get_hidden())
+
+        self.db.hide_app("app:a")
+        self.db.hide_app("app:b")
+        self.db.unhide_all()
+        self.assertEqual(self.db.get_hidden(), set())
+
+        self.db.record_use("app:kitty")
+        fmap = self.db.get_frecency_map()
+        self.assertGreater(fmap.get("app:kitty", 0.0), 0.0)
+
+    def test_clipboard_pin_delete_prune_and_ttl(self) -> None:
+        ids = [self.db.add_clipboard_text(f"entry {i}") for i in range(7)]
+        # max_clipboard=5 should prune oldest 2 unpinned entries
+        items = self.db.list_clipboard(limit=20)
+        self.assertEqual(len(items), 5)
+
+        # Pin one item and clear unpinned
+        pin_id = items[0]["id"]
+        self.assertTrue(self.db.toggle_pin_clipboard(pin_id))
+        self.db.clear_clipboard(keep_pinned=True)
+        remaining = self.db.list_clipboard(limit=20)
+        self.assertEqual([r["id"] for r in remaining], [pin_id])
+
+        # Add an expired unpinned item and verify TTL pruning removes it while keeping pinned
+        old_id = self.db.add_clipboard_text("ancient secret")
+        assert old_id is not None
+        old_ts = time.time() - (10 * 86400)
+        self.db.conn.execute("UPDATE clipboard SET created_at = ? WHERE id = ?", (old_ts, old_id))
+        self.db.conn.commit()
+        removed = self.db.prune_expired_clipboard()
+        self.assertEqual(removed, 1)
+        self.assertIsNone(self.db.get_clipboard_item(old_id))
+        self.assertIsNotNone(self.db.get_clipboard_item(pin_id))
+
+        # Full wipe clears pinned too
+        self.db.clear_clipboard(keep_pinned=False)
+        self.assertEqual(self.db.list_clipboard(limit=20), [])
+
+
+class TestCalculatorHardening(unittest.TestCase):
+    def setUp(self) -> None:
+        self.calc = CalcProvider()
+
+    def test_valid_math_and_conversions(self) -> None:
+        self.assertEqual(self.calc.evaluate("24 * 18", explicit=True)[0]["title"], "432")
+        self.assertEqual(self.calc.evaluate("sqrt(144)", explicit=True)[0]["title"], "12")
+        self.assertEqual(self.calc.evaluate("25% of 400", explicit=True)[0]["title"], "100")
+        self.assertEqual(self.calc.evaluate("255 to hex", explicit=True)[0]["title"], "0xff")
+        self.assertEqual(self.calc.evaluate("fact(5)", explicit=True)[0]["title"], "120")
+
+    def test_dos_and_malicious_inputs_rejected(self) -> None:
+        self.assertEqual(self.calc.evaluate("1+" * 120 + "1", explicit=True), [])
+        self.assertEqual(self.calc.evaluate("(" * 35 + "1" + ")" * 35, explicit=True), [])
+        self.assertEqual(self.calc.evaluate("+" * 35 + "1", explicit=True), [])
+        self.assertEqual(self.calc.evaluate("fact(100000)", explicit=True), [])
+        self.assertEqual(self.calc.evaluate("fact(-5)", explicit=True), [])
+        self.assertEqual(self.calc.evaluate("fact(2.5)", explicit=True), [])
+        self.assertEqual(self.calc.evaluate("1 << 100000", explicit=True), [])
+        self.assertEqual(self.calc.evaluate("9 ** 9 ** 9", explicit=True), [])
+        self.assertEqual(self.calc.evaluate("pow(2, 5000)", explicit=True), [])
+        self.assertEqual(self.calc.evaluate("__import__('os').system('id')", explicit=True), [])
+
+    def test_delete_action_rejected(self) -> None:
+        res = self.calc.execute("calc:42", "delete")
+        self.assertFalse(res["ok"])
+        self.assertFalse(res["close"])
+
+
+class TestPackagesValidation(unittest.TestCase):
+    def test_package_name_validation(self) -> None:
+        for good in ("neovim", "qt6-base", "python-gobject", "lib32-mesa", "gcc-libs", "g++", "foo@1.2_bar"):
+            self.assertTrue(is_valid_package_name(good), f"expected valid: {good}")
+        for bad in ("", "-S", "--noconfirm", "vim; rm -rf /", "vim && id", "$(whoami)", "`id`", "a b", "UPPER"):
+            self.assertFalse(is_valid_package_name(bad), f"expected invalid: {bad}")
+
+    def test_injection_and_delete_action_never_spawn_process(self) -> None:
+        prov = PackagesProvider({})
+        with patch("providers.packages.subprocess.Popen") as popen:
+            res_del = prov.execute("pkg:extra/neovim:0", "delete")
+            self.assertFalse(res_del["ok"])
+            res_inj = prov.execute("pkg:extra/neovim;id:0", "install")
+            self.assertFalse(res_inj["ok"])
+            res_flag = prov.execute("pkg:extra/--noconfirm:0", "install")
+            self.assertFalse(res_flag["ok"])
+            popen.assert_not_called()
+
+
+class TestCtrlDAndActionAllowlists(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name)
+        self.db = StateDB(base / "data", base / "cache")
+        self.icons = IconResolver()
+        self.cfg = {"clipboard_watch": False, "plugins_enabled": True}
+        self.router = ProviderRouter(ROOT_DIR, self.db, self.icons, self.cfg)
+        # Seed a mock app
+        self.router.apps.by_id["app:test"] = {
+            "id": "app:test",
+            "name": "TestApp",
+            "exec": "echo should-not-run",
+            "terminal": False,
+            "workdir": "",
+            "actions": [],
+        }
+
+    def tearDown(self) -> None:
+        self.db.conn.close()
+        self.tmp.cleanup()
+
+    def test_ctrl_d_delete_action_blocked_across_non_destructive_providers(self) -> None:
+        with (
+            patch("providers.apps.subprocess.Popen") as p_apps,
+            patch("providers.web_shell.subprocess.Popen") as p_ws,
+            patch("providers.packages.subprocess.Popen") as p_pkg,
+            patch("providers.calc.subprocess.Popen") as p_calc,
+            patch("providers.emoji.subprocess.Popen") as p_emoji,
+        ):
+            for provider, item_id in (
+                ("apps", "app:test"),
+                ("shell", "shell:rm -rf /tmp/x"),
+                ("web", "web:https://example.com"),
+                ("packages", "pkg:extra/neovim:0"),
+                ("calc", "calc:42"),
+                ("emoji", "emoji:✨"),
+                ("plugins", "plug:demo:item1"),
+            ):
+                res = self.router.execute(provider, item_id, "delete")
+                self.assertFalse(res.get("ok"), f"{provider} must reject delete action")
+                self.assertFalse(res.get("close"), f"{provider} must not close on rejected delete")
+            p_apps.assert_not_called()
+            p_ws.assert_not_called()
+            p_pkg.assert_not_called()
+            p_calc.assert_not_called()
+            p_emoji.assert_not_called()
+
+    def test_web_rejects_non_http_schemes(self) -> None:
+        ws = WebShellProvider({})
+        with patch("providers.web_shell.subprocess.Popen") as popen:
+            self.assertFalse(ws.execute_web("web:file:///etc/passwd", "open")["ok"])
+            self.assertFalse(ws.execute_web("web:javascript:alert(1)", "open")["ok"])
+            popen.assert_not_called()
+
+    def test_qml_ctrl_d_restricted_to_clipboard_and_windows(self) -> None:
+        qml = (ROOT_DIR / "ui" / "shell.qml").read_text(encoding="utf-8")
+        idx = qml.find("Qt.Key_D)")
+        self.assertGreater(idx, 0)
+        snippet = qml[idx : idx + 300]
+        self.assertIn('provider === "clipboard"', snippet)
+        self.assertIn('provider === "windows"', snippet)
+
+
+class TestPluginSafeguards(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.pdir = Path(self.tmp.name)
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_rejects_world_writable_and_symlinks_and_respects_toggle(self) -> None:
+        good = self.pdir / "good.sh"
+        good.write_text("#!/bin/sh\necho '[{\"id\":\"1\",\"title\":\"Hi\"}]'\n", encoding="utf-8")
+        os.chmod(good, 0o700)
+
+        bad_ww = self.pdir / "world.sh"
+        bad_ww.write_text("#!/bin/sh\necho '[]'\n", encoding="utf-8")
+        os.chmod(bad_ww, 0o777)
+
+        bad_link = self.pdir / "link.sh"
+        bad_link.symlink_to(good)
+
+        prov = PluginsProvider(self.pdir, {"plugins_enabled": True})
+        self.assertIn("good", prov._plugin_scripts)
+        self.assertNotIn("world", prov._plugin_scripts)
+        self.assertNotIn("link", prov._plugin_scripts)
+        self.assertFalse(prov.execute("plug:good:1", "delete")["ok"])
+
+        disabled = PluginsProvider(self.pdir, {"plugins_enabled": False})
+        self.assertEqual(disabled._plugin_scripts, {})
+        self.assertFalse(disabled.execute("plug:good:1", "run")["ok"])
+
+
+class TestDaemonSocketLifecycle(unittest.IsolatedAsyncioTestCase):
+    async def test_socket_ping_query_config_and_clean_shutdown(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            sock_path = base / "orbi.sock"
+            cfg_path = base / "config.json"
+            save_config({"clipboard_watch": False, "max_results": 20}, cfg_path)
+            self.assertEqual(stat.S_IMODE(cfg_path.stat().st_mode), 0o600)
+
+            daemon = ORBIDaemon(
+                sock_path=sock_path,
+                data_dir=base / "data",
+                cache_dir=base / "cache",
+                config_path=cfg_path,
+            )
+            task = asyncio.create_task(daemon.run())
+            for _ in range(40):
+                if sock_path.exists():
+                    break
+                await asyncio.sleep(0.025)
+            self.assertTrue(sock_path.exists())
+            self.assertEqual(stat.S_IMODE(sock_path.stat().st_mode), 0o600)
+
+            reader, writer = await asyncio.open_unix_connection(str(sock_path))
+
+            async def rpc(payload: dict) -> dict:
+                writer.write((json.dumps(payload) + "\n").encode("utf-8"))
+                await writer.drain()
+                line = await asyncio.wait_for(reader.readline(), timeout=3.0)
+                return json.loads(line.decode("utf-8"))
+
+            pong = await rpc({"cmd": "ping"})
+            self.assertTrue(pong["ok"])
+
+            calc_res = await rpc({"cmd": "query", "req_id": 1, "text": "=6*7"})
+            self.assertEqual(calc_res["event"], "results")
+            self.assertEqual(calc_res["items"][0]["title"], "42")
+
+            upd = await rpc({"cmd": "update_config", "patch": {"border_anim": "aura"}})
+            self.assertTrue(upd["ok"])
+            self.assertEqual(stat.S_IMODE(cfg_path.stat().st_mode), 0o600)
+
+            clr = await rpc({"cmd": "clear_clipboard", "keep_pinned": False})
+            self.assertTrue(clr["ok"])
+
+            quit_res = await rpc({"cmd": "quit"})
+            self.assertTrue(quit_res["ok"])
+
+            writer.close()
+            await writer.wait_closed()
+            await asyncio.wait_for(task, timeout=3.0)
+            self.assertFalse(sock_path.exists())
+
+    def test_runtime_dir_fallback_is_per_user_0700(self) -> None:
+        with patch.dict(os.environ, {"XDG_RUNTIME_DIR": ""}, clear=False):
+            rdir = resolve_runtime_dir()
+            self.assertEqual(rdir.name, f"orbi-{os.getuid()}")
+            self.assertEqual(stat.S_IMODE(rdir.stat().st_mode), 0o700)
+
+
+if __name__ == "__main__":
+    unittest.main()
