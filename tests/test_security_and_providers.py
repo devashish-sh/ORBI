@@ -186,6 +186,9 @@ class TestPackagesValidation(unittest.TestCase):
             self.assertFalse(res_bad["ok"])
             popen.assert_not_called()
 
+        help_item = prov.search("")[0]
+        self.assertNotIn("+ AUR", help_item["subtitle"])
+
 
 class TestCtrlDAndActionAllowlists(unittest.TestCase):
     def setUp(self) -> None:

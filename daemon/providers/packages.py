@@ -1,4 +1,4 @@
-"""Arch Linux Package Search provider ('p:' prefix — official repos + installed + AUR)."""
+"""Arch Linux Package Search provider ('p:' prefix — local pacman sync databases)."""
 
 from __future__ import annotations
 
@@ -30,16 +30,19 @@ class PackagesProvider:
                     "id": "pkg_help",
                     "provider": "packages",
                     "title": "Type at least 2 characters to search Arch packages",
-                    "subtitle": f"Searches official repos (pacman){' + AUR (' + self.helper + ')' if self.helper else ''}",
+                    "subtitle": "Searches local pacman sync databases (official repos; AUR is not queried)",
                     "badge": "ARCH",
                     "icon_path": "",
                     "glyph": "󰏖",
                     "preview": {
                         "type": "package",
                         "title": "Arch Package Search",
-                        "subtitle": f"pacman + {self.helper}" if self.helper else "pacman",
+                        "subtitle": "pacman -Ss (local sync databases)",
                         "body": "Examples:\n  p: neovim\n  p: btop\n  p: quickshell\n\nEnter installs available or inspects installed packages · Shift+Enter inspects info · Alt+1 removes an installed package.",
-                        "meta": [["Backend", self.helper or "pacman"]],
+                        "meta": [
+                            ["Search", "pacman -Ss (official repos)"],
+                            ["Install Helper", self.helper or "sudo pacman"],
+                        ],
                         "actions": [],
                     },
                 }
