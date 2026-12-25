@@ -200,19 +200,28 @@ The installer creates symlinks for the CLI and Quickshell UI, installs the icon/
 
 **Important:** keep the cloned repository in a stable location, as the installed CLI and Quickshell UI are symlinks into that checkout. User configuration lives separately in `~/.config/orbi/config.json` and is shared identically by the installer, CLI, daemon, and QML UI.
 
-### 4. Add keybindings to Hyprland
+### 4. Add keybindings to Hyprland (0.57+ Lua config)
 
-Add the following to your Hyprland configuration:
+Add the following to `~/.config/hypr/hyprland.lua` (or your `keybindings.lua` file):
 
-```ini
-exec-once = ~/.local/bin/orbi daemon
-bind = SUPER, SPACE, exec, ~/.local/bin/orbi
-bind = SUPER, V, exec, ~/.local/bin/orbi clipboard
-bind = SUPER, TAB, exec, ~/.local/bin/orbi windows
+```lua
+-- Autostart the ORBI resident daemon
+hl.on("hyprland.start", function()
+    hl.exec_cmd("$HOME/.local/bin/orbi daemon")
+end)
 
-# Optional backdrop blur
-layerrule = blur, orbi-ui
-layerrule = ignorealpha 0.05, orbi-ui
+-- Keybindings
+hl.bind("SUPER + SPACE", hl.dsp.exec_cmd("$HOME/.local/bin/orbi"))
+hl.bind("SUPER + V", hl.dsp.exec_cmd("$HOME/.local/bin/orbi clipboard"))
+hl.bind("SUPER + TAB", hl.dsp.exec_cmd("$HOME/.local/bin/orbi windows"))
+
+-- Optional backdrop blur
+hl.layer_rule({
+    name         = "orbi-ui-blur",
+    match        = { namespace = "^orbi-ui$" },
+    blur         = true,
+    ignore_alpha = 0.05,
+})
 ```
 
 Reload Hyprland and open ORBI with `Super + Space`.
