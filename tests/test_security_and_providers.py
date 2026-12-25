@@ -235,6 +235,37 @@ class TestCtrlDAndActionAllowlists(unittest.TestCase):
         self.assertIn("startKeybindCapture", settings_qml)
         self.assertIn("resetKeybindings", settings_qml)
 
+        # Verify Shift+Enter and Alt+1..3 hints are wired in shell.qml
+        self.assertIn('isShift ? "alt" : "default"', qml)
+        self.assertIn('wantHint = "Alt+"', qml)
+        self.assertIn("acts[ai].hint === wantHint", qml)
+
+    def test_shift_enter_alt_actions_never_misfire(self) -> None:
+        # Package Inspect Info (alt) on an installed package MUST inspect, NEVER remove
+        with patch("providers.packages.subprocess.Popen") as p_pkg:
+            res = self.router.execute("packages", "pkg:extra/neovim:1", "alt")
+            self.assertTrue(res["ok"])
+            argv = p_pkg.call_args[0][0]
+            joined = " ".join(argv)
+            self.assertIn("pacman -Si", joined)
+            self.assertNotIn("-Rns", joined)
+
+        # Shell alt MUST wrap in terminal (not bare bash -c)
+        with patch("providers.web_shell.subprocess.Popen") as p_sh:
+            res = self.router.execute("shell", "shell:echo hi", "alt")
+            self.assertTrue(res["ok"])
+            argv = p_sh.call_args[0][0]
+            self.assertNotEqual(argv[0], "bash")
+
+        # Clipboard alt MUST pin (not copy)
+        cid = self.db.add_clipboard_text("pin me")
+        assert cid is not None
+        with patch("providers.clipboard.subprocess.Popen") as p_clip:
+            res = self.router.execute("clipboard", f"clip:{cid}", "alt")
+            self.assertTrue(res["ok"])
+            self.assertEqual(res.get("toast"), "Pinned")
+            p_clip.assert_not_called()
+
     def test_keybinding_validation_blocks_bare_typing_keys_and_duplicates(self) -> None:
         for good in ("Ctrl+F", "Alt+H", "Ctrl+Shift+D", "Ctrl+,", "Delete", "Insert", "F2", "F12"):
             self.assertTrue(is_valid_keybind_combo(good), f"expected valid: {good}")

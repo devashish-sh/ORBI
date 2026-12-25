@@ -741,7 +741,7 @@ Rectangle {
 
                             // Core fixed navigation summary
                             Text {
-                                text: "Navigation:  ↑ / ↓ Move  ·  Enter Open  ·  Esc Close"
+                                text: "Core:  ↑/↓ Move  ·  ↵ Open  ·  Shift+↵ Alt Action  ·  Alt+1..3 Extra  ·  Esc Close"
                                 color: "#71717a"
                                 font.family: "Manrope"
                                 font.pixelSize: 10

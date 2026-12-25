@@ -988,7 +988,18 @@ ShellRoot {
                                         }
                                     } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                                         event.accepted = true;
-                                        root.triggerAction("default");
+                                        const isShift = (event.modifiers & Qt.ShiftModifier) !== 0;
+                                        root.triggerAction(isShift ? "alt" : "default");
+                                    } else if ((event.modifiers & Qt.AltModifier) !== 0 && event.key >= Qt.Key_1 && event.key <= Qt.Key_3) {
+                                        const wantHint = "Alt+" + (event.key - Qt.Key_1 + 1);
+                                        const acts = (root.selectedItem && root.selectedItem.preview && root.selectedItem.preview.actions) || [];
+                                        for (let ai = 0; ai < acts.length; ai++) {
+                                            if (acts[ai] && acts[ai].hint === wantHint && acts[ai].id) {
+                                                event.accepted = true;
+                                                root.triggerAction(acts[ai].id);
+                                                break;
+                                            }
+                                        }
                                     } else if (root.matchesKeybind(event, root.keybindings.favorite)) {
                                         event.accepted = true;
                                         if (root.selectedItem && root.selectedItem.provider === "apps") {

@@ -44,12 +44,12 @@ class ProviderRouter:
         # Prefix-routed providers
         if text.lower().startswith("f:"):
             return (
-                {"id": "favorites", "label": "FAVORITES", "glyph": "♥", "hint": "↵ Open · Ctrl+F Unfavorite · Esc Close"},
+                {"id": "favorites", "label": "FAVORITES", "glyph": "♥", "hint": "↵ Open · Shift+↵ Terminal · Ctrl+F Unfavorite"},
                 self.apps.search(text[2:], limit=50, sort_mode=eff_sort, favorites_only=True),
             )
         if text.startswith(":"):
             return (
-                {"id": "clipboard", "label": "CLIPBOARD", "glyph": "󰅌", "hint": "↵ Copy · Del Delete · Esc Close"},
+                {"id": "clipboard", "label": "CLIPBOARD", "glyph": "󰅌", "hint": "↵ Copy · Shift+↵ Pin · Del Delete"},
                 self.clipboard.search(text[1:], limit=30),
             )
         if text.startswith("="):
@@ -59,7 +59,7 @@ class ProviderRouter:
             )
         if text.startswith("@"):
             return (
-                {"id": "windows", "label": "WINDOWS", "glyph": "󱂬", "hint": "↵ Focus · Del Close · Esc Close"},
+                {"id": "windows", "label": "WINDOWS", "glyph": "󱂬", "hint": "↵ Focus · Shift+↵ Move here · Del Close"},
                 self.windows.search(text[1:], limit=25),
             )
         if text.startswith("."):
@@ -69,7 +69,7 @@ class ProviderRouter:
             )
         if text.startswith(">"):
             return (
-                {"id": "shell", "label": "SHELL", "glyph": "", "hint": "↵ Run command · Esc Close"},
+                {"id": "shell", "label": "SHELL", "glyph": "", "hint": "↵ Background · Shift+↵ Terminal"},
                 self.web_shell.search_shell(text),
             )
         if text.startswith("!") or text.startswith("?"):
@@ -79,7 +79,7 @@ class ProviderRouter:
             )
         if text.lower().startswith("p:"):
             return (
-                {"id": "packages", "label": "ARCH PKGS", "glyph": "󰏖", "hint": "↵ Install/Remove · Esc Close"},
+                {"id": "packages", "label": "ARCH PKGS", "glyph": "󰏖", "hint": "↵ Action · Shift+↵ Inspect Info"},
                 self.packages.search(text[2:], limit=20),
             )
         if text.startswith(";"):

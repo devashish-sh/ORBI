@@ -120,11 +120,8 @@ def resolve_config_path() -> Path:
     return xdg_cfg / "config.json"
 
 
-RUNTIME_DIR = resolve_runtime_dir()
-SOCK_PATH = resolve_sock_path()
 DATA_DIR = Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local/share")) / "orbi"
 CACHE_DIR = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache")) / "orbi"
-CONFIG_PATH = resolve_config_path()
 
 
 def ensure_config_initialized(config_path: Path | None = None) -> Path:
@@ -155,7 +152,7 @@ def load_config(config_path: Path | None = None) -> dict:
 
 
 def save_config(cfg: dict, config_path: Path | None = None) -> None:
-    target = config_path or CONFIG_PATH
+    target = config_path or resolve_config_path()
     target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     tmp = target.with_suffix(".tmp")
     tmp.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
@@ -172,8 +169,8 @@ class ORBIDaemon:
         cache_dir: Path | None = None,
         config_path: Path | None = None,
     ) -> None:
-        self.sock_path = sock_path or SOCK_PATH
-        self.config_path = config_path or CONFIG_PATH
+        self.sock_path = sock_path or resolve_sock_path()
+        self.config_path = config_path or resolve_config_path()
         self.config = load_config(self.config_path)
         self.db = StateDB(
             data_dir or DATA_DIR,
