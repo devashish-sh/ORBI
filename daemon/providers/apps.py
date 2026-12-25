@@ -251,7 +251,7 @@ class AppsProvider:
             ["Desktop ID", app["desktop_id"]],
         ]
         if app["terminal"]:
-            meta.append(["Runs in", resolve_terminal(self.config)])
+            meta.append(["Runs in", resolve_terminal(self.config) or "(no terminal installed)"])
 
         preview_actions = [
             {"id": "launch", "label": "Launch", "hint": "↵"},
@@ -322,11 +322,10 @@ class AppsProvider:
         except ValueError:
             argv = ["bash", "-c", cmd_str]
 
-        if app["terminal"] or action == "terminal":
-            argv = build_exec_argv(self.config, argv)
-
         cwd = app["workdir"] if app["workdir"] and os.path.isdir(app["workdir"]) else str(Path.home())
         try:
+            if app["terminal"] or action == "terminal":
+                argv = build_exec_argv(self.config, argv)
             subprocess.Popen(
                 argv,
                 cwd=cwd,
@@ -338,7 +337,7 @@ class AppsProvider:
             self.db.record_use(app["id"])
             return {"ok": True, "close": True}
         except Exception as exc:
-            return {"ok": False, "error": str(exc)}
+            return {"ok": False, "close": False, "error": str(exc), "toast": str(exc)}
 
     def list_hidden_apps(self) -> list[dict]:
         hidden = self.db.get_hidden()

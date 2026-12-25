@@ -175,4 +175,4 @@ class PackagesProvider:
             )
             return {"ok": True, "close": True}
         except Exception as exc:
-            return {"ok": False, "error": str(exc)}
+            return {"ok": False, "close": False, "error": str(exc), "toast": str(exc)}

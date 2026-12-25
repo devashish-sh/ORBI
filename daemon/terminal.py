@@ -18,8 +18,12 @@ _CANDIDATES = (
 )
 
 
-def resolve_terminal(config: dict | None = None) -> str:
-    """Return the first available terminal emulator binary."""
+class TerminalNotFoundError(RuntimeError):
+    """Raised when no configured or supported terminal emulator is available on PATH."""
+
+
+def resolve_terminal(config: dict | None = None) -> str | None:
+    """Return the first available terminal emulator binary, or None if none is installed."""
     cfg_term = str((config or {}).get("terminal", "") or "").strip()
     if cfg_term and cfg_term.lower() != "auto" and shutil.which(cfg_term):
         return cfg_term
@@ -31,12 +35,24 @@ def resolve_terminal(config: dict | None = None) -> str:
     for cand in _CANDIDATES:
         if shutil.which(cand):
             return cand
-    return cfg_term or "kitty"
+    return None
+
+
+def require_terminal(config: dict | None = None) -> str:
+    term = resolve_terminal(config)
+    if not term:
+        cfg_term = str((config or {}).get("terminal", "") or "").strip()
+        hint = f" (configured: {cfg_term!r})" if cfg_term and cfg_term.lower() != "auto" else ""
+        raise TerminalNotFoundError(
+            f"No supported terminal emulator found on PATH{hint}. "
+            "Install a terminal (e.g. kitty, foot, alacritty, ghostty) or set 'terminal' in config.json."
+        )
+    return term
 
 
 def build_exec_argv(config: dict | None, argv: list[str]) -> list[str]:
     """Wrap an executable argv list to run inside the resolved terminal."""
-    term = resolve_terminal(config)
+    term = require_terminal(config)
     base = os.path.basename(term)
     if base == "wezterm":
         return [term, "start", "--", *argv]
@@ -47,7 +63,7 @@ def build_exec_argv(config: dict | None, argv: list[str]) -> list[str]:
 
 def build_shell_hold_argv(config: dict | None, cmd: str) -> list[str]:
     """Run a shell command interactively inside the resolved terminal and keep it open on exit."""
-    term = resolve_terminal(config)
+    term = require_terminal(config)
     base = os.path.basename(term)
     if base in ("kitty", "foot", "alacritty", "konsole"):
         return [term, "--hold", "-e", "bash", "-ic", cmd]

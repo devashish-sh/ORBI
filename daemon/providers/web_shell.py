@@ -160,12 +160,12 @@ class WebShellProvider:
             )
             return {"ok": True, "close": True}
         except Exception as exc:
-            return {"ok": False, "error": str(exc)}
+            return {"ok": False, "close": False, "error": str(exc), "toast": str(exc)}
 
     # ---------- Shell Command Runner ('>' prefix) ----------
     def search_shell(self, raw: str) -> list[dict]:
         cmd = raw[1:].strip() if raw.startswith(">") else raw.strip()
-        term = resolve_terminal(self.config)
+        term = resolve_terminal(self.config) or "terminal"
         if not cmd:
             return [
                 {
@@ -259,4 +259,4 @@ class WebShellProvider:
                 )
             return {"ok": True, "close": True}
         except Exception as exc:
-            return {"ok": False, "error": str(exc)}
+            return {"ok": False, "close": False, "error": str(exc), "toast": str(exc)}

@@ -338,6 +338,26 @@ class TestCtrlDAndActionAllowlists(unittest.TestCase):
         # Unrelated app must not leak into clean search
         self.assertNotIn("Dolphin", chrome_hits)
 
+    def test_missing_terminal_returns_clear_error_never_execs_auto(self) -> None:
+        from terminal import TerminalNotFoundError, build_exec_argv, resolve_terminal
+
+        with patch("terminal.shutil.which", return_value=None):
+            self.assertIsNone(resolve_terminal({"terminal": "auto"}))
+            with self.assertRaises(TerminalNotFoundError):
+                build_exec_argv({"terminal": "auto"}, ["htop"])
+
+            with patch("providers.web_shell.subprocess.Popen") as p_sh:
+                res = self.router.execute("shell", "shell:echo hi", "alt")
+                self.assertFalse(res["ok"])
+                self.assertIn("terminal", res["error"].lower())
+                p_sh.assert_not_called()
+
+            with patch("providers.packages.subprocess.Popen") as p_pkg:
+                res = self.router.execute("packages", "pkg:extra/neovim:1", "info")
+                self.assertFalse(res["ok"])
+                self.assertIn("terminal", res["error"].lower())
+                p_pkg.assert_not_called()
+
     def test_windows_provider_lua_dispatch_legacy_fallback_and_errors(self) -> None:
         from subprocess import CompletedProcess
         from providers.windows import parse_hyprland_version
