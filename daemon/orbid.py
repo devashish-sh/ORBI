@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
+from logging.handlers import RotatingFileHandler
 import os
 from pathlib import Path
 import re
@@ -27,6 +29,33 @@ sys.path.insert(0, str(DAEMON_DIR))
 from db import StateDB  # noqa: E402
 from icons import IconResolver  # noqa: E402
 from providers import ProviderRouter  # noqa: E402
+
+logger = logging.getLogger("orbi")
+
+
+def resolve_state_dir() -> Path:
+    return Path(os.environ.get("XDG_STATE_HOME") or (Path.home() / ".local/state")) / "orbi"
+
+
+def setup_logging(log_path: Path | None = None) -> Path:
+    """Configure owner-only file logging so daemon errors are never silently lost."""
+    target = log_path or (resolve_state_dir() / "orbid.log")
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(target.parent, 0o700)
+        handler = RotatingFileHandler(target, maxBytes=512 * 1024, backupCount=2, encoding="utf-8")
+        try:
+            os.chmod(target, 0o600)
+        except OSError:
+            pass
+        handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s"))
+        root_log = logging.getLogger("orbi")
+        root_log.setLevel(logging.INFO)
+        if not any(isinstance(h, RotatingFileHandler) for h in root_log.handlers):
+            root_log.addHandler(handler)
+    except OSError:
+        pass
+    return target
 
 
 def resolve_runtime_dir() -> Path:
@@ -152,6 +181,79 @@ def _load_example_defaults() -> dict:
     return {}
 
 
+_INT_FIELDS: dict[str, tuple[int, int, int]] = {
+    "clipboard_max_items": (200, 1, 5000),
+    "clipboard_ttl_days": (7, 0, 3650),
+    "max_results": (100, 1, 500),
+}
+_BOOL_FIELDS: dict[str, bool] = {
+    "show_preview": True,
+    "show_mode_bar": True,
+    "clipboard_watch": False,
+    "plugins_enabled": True,
+}
+_STR_FIELDS: dict[str, str] = {
+    "accent_color": "#7baa4a",
+    "theme": "obsidian",
+    "terminal": "auto",
+    "browser": "xdg-open",
+    "border_style": "minimal",
+    "border_anim": "none",
+    "sort_mode": "frequent",
+}
+
+
+def validate_and_normalize_config(raw: dict) -> tuple[dict, list[str]]:
+    """Coerce and validate config fields so bad user values warn and fall back instead of crashing."""
+    defaults = _load_example_defaults()
+    cfg = dict(defaults)
+    warnings: list[str] = []
+    if not isinstance(raw, dict):
+        warnings.append("Config root must be a JSON object; using defaults.")
+        return cfg, warnings
+
+    cfg.update(raw)
+
+    for key, (default_val, lo, hi) in _INT_FIELDS.items():
+        val = cfg.get(key, default_val)
+        if isinstance(val, bool) or not isinstance(val, (int, float, str)):
+            warnings.append(f"Invalid integer for '{key}': {val!r}; using {default_val}.")
+            cfg[key] = default_val
+            continue
+        try:
+            parsed = int(val)
+        except (ValueError, TypeError):
+            warnings.append(f"Invalid integer for '{key}': {val!r}; using {default_val}.")
+            cfg[key] = default_val
+            continue
+        if parsed < lo or parsed > hi:
+            clamped = max(lo, min(hi, parsed))
+            warnings.append(f"Out-of-range '{key}': {parsed}; clamped to {clamped}.")
+            cfg[key] = clamped
+        else:
+            cfg[key] = parsed
+
+    for key, default_val in _BOOL_FIELDS.items():
+        val = cfg.get(key, default_val)
+        if not isinstance(val, bool):
+            warnings.append(f"Invalid boolean for '{key}': {val!r}; using {default_val}.")
+            cfg[key] = default_val
+
+    for key, default_val in _STR_FIELDS.items():
+        val = cfg.get(key, default_val)
+        if not isinstance(val, str) or not val.strip():
+            warnings.append(f"Invalid string for '{key}': {val!r}; using {default_val!r}.")
+            cfg[key] = default_val
+
+    if "keybindings" in cfg:
+        ok_kb, err_kb = validate_keybindings_map(cfg["keybindings"])
+        if not ok_kb:
+            warnings.append(f"Invalid keybindings ({err_kb}); using defaults.")
+            cfg["keybindings"] = dict(defaults.get("keybindings", {}))
+
+    return cfg, warnings
+
+
 def load_config_with_status(config_path: Path | None = None) -> tuple[dict, str | None]:
     """Load config.json without ever overwriting a broken file.
 
@@ -162,17 +264,22 @@ def load_config_with_status(config_path: Path | None = None) -> tuple[dict, str 
         try:
             raw = json.loads(primary.read_text(encoding="utf-8"))
             if not isinstance(raw, dict):
+                cfg, _ = validate_and_normalize_config({})
                 return (
-                    _load_example_defaults(),
+                    cfg,
                     f"{primary} must contain a JSON object; using defaults (file left untouched).",
                 )
-            return raw, None
+            cfg, warnings = validate_and_normalize_config(raw)
+            for w in warnings:
+                logger.warning("Config validation (%s): %s", primary, w)
+            return cfg, None
         except Exception as exc:
-            return (
-                _load_example_defaults(),
-                f"Invalid JSON in {primary}: {exc}. Using defaults; fix the file manually before saving.",
-            )
-    return _load_example_defaults(), None
+            cfg, _ = validate_and_normalize_config({})
+            err = f"Invalid JSON in {primary}: {exc}. Using defaults; fix the file manually before saving."
+            logger.error(err)
+            return cfg, err
+    cfg, _ = validate_and_normalize_config({})
+    return cfg, None
 
 
 def load_config(config_path: Path | None = None) -> dict:
@@ -327,17 +434,21 @@ class ORBIDaemon:
                                 continue
                         next_cfg = dict(self.config)
                         next_cfg.update(patch)
+                        next_cfg, val_warnings = validate_and_normalize_config(next_cfg)
+                        for w in val_warnings:
+                            logger.warning("Config update warning: %s", w)
                         try:
                             save_config(next_cfg, self.config_path)
                         except Exception as exc:
+                            logger.error("Failed to save config: %s", exc)
                             await self.send_line(
                                 writer,
                                 {"event": "config_updated", "ok": False, "error": f"Failed to save config: {exc}"},
                             )
                             continue
                         self.config = next_cfg
-                        self.db.max_clipboard = max(1, int(self.config.get("clipboard_max_items", 200)))
-                        self.db.clipboard_ttl_days = max(0, int(self.config.get("clipboard_ttl_days", 0)))
+                        self.db.max_clipboard = self.config["clipboard_max_items"]
+                        self.db.clipboard_ttl_days = self.config["clipboard_ttl_days"]
                         self.router.reload_config(self.config)
                         if "clipboard_watch" in patch:
                             await self.router.clipboard.sync_watchers()
@@ -485,8 +596,13 @@ class ORBIDaemon:
 
 
 def main() -> None:
-    daemon = ORBIDaemon()
-    asyncio.run(daemon.run())
+    setup_logging()
+    try:
+        daemon = ORBIDaemon()
+        asyncio.run(daemon.run())
+    except Exception:
+        logger.exception("ORBI daemon terminated with an unhandled error")
+        raise
 
 
 if __name__ == "__main__":

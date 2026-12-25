@@ -83,19 +83,28 @@ is_ui_connected() {
     [[ "$out" == *'"ui_connected": true'* || "$out" == *'"ui_connected":true'* ]]
 }
 
+ORBI_STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/orbi"
+DAEMON_LOG="$ORBI_STATE_DIR/orbid.log"
+UI_LOG="$ORBI_STATE_DIR/orbi-ui.log"
+
 ensure_running() {
+    mkdir -p -m 700 "$ORBI_STATE_DIR"
     if ! is_daemon_up; then
-        setsid -f python3 "$DAEMON_PY" >/dev/null 2>&1
+        setsid -f python3 "$DAEMON_PY" >>"$DAEMON_LOG" 2>&1
         for _ in $(seq 1 30); do
             is_daemon_up && break
             sleep 0.08
         done
+        if ! is_daemon_up; then
+            echo "ORBI daemon failed to start; see $DAEMON_LOG" >&2
+            exit 1
+        fi
     fi
     if ! is_ui_connected; then
         local qs_bin
         qs_bin="$(command -v qs || command -v quickshell || true)"
         if [[ -n "$qs_bin" ]] && ! pgrep -f "quickshell.*$UI_DIR|qs -p $UI_DIR" >/dev/null 2>&1; then
-            setsid -f "$qs_bin" -p "$UI_DIR" >/dev/null 2>&1
+            setsid -f "$qs_bin" -p "$UI_DIR" >>"$UI_LOG" 2>&1
         fi
         for _ in $(seq 1 40); do
             is_ui_connected && break

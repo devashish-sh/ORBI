@@ -707,6 +707,43 @@ class TestDaemonSocketLifecycle(unittest.IsolatedAsyncioTestCase):
             finally:
                 await asyncio.wait_for(task, timeout=3.0)
 
+    def test_config_validation_handles_invalid_types_without_crashing(self) -> None:
+        from orbid import validate_and_normalize_config
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            cfg_path = base / "config.json"
+            cfg_path.write_text(
+                json.dumps(
+                    {
+                        "clipboard_max_items": "lots",
+                        "clipboard_ttl_days": -5,
+                        "max_results": True,
+                        "clipboard_watch": "yes",
+                        "accent_color": 12345,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            cfg, warnings = validate_and_normalize_config(json.loads(cfg_path.read_text(encoding="utf-8")))
+            self.assertEqual(cfg["clipboard_max_items"], 200)
+            self.assertEqual(cfg["clipboard_ttl_days"], 0)
+            self.assertEqual(cfg["max_results"], 100)
+            self.assertIs(cfg["clipboard_watch"], False)
+            self.assertEqual(cfg["accent_color"], "#7baa4a")
+            self.assertGreaterEqual(len(warnings), 5)
+
+            # Daemon MUST initialize cleanly with invalid field values instead of crashing
+            daemon = ORBIDaemon(
+                sock_path=base / "orbi.sock",
+                data_dir=base / "data",
+                cache_dir=base / "cache",
+                config_path=cfg_path,
+            )
+            self.assertEqual(daemon.db.max_clipboard, 200)
+            self.assertEqual(daemon.db.clipboard_ttl_days, 0)
+            daemon.db.conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()
