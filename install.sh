@@ -23,8 +23,7 @@ if (( ${#missing[@]} > 0 )); then
     echo "Missing required tools: ${missing[*]}"
     echo ""
     echo "Install on Arch Linux:"
-    echo "  sudo pacman -S --needed python wl-clipboard"
-    echo "  yay -S quickshell   # (or: paru -S quickshell)"
+    echo "  sudo pacman -S --needed python wl-clipboard quickshell ttf-jetbrains-mono-nerd"
     exit 1
 fi
 

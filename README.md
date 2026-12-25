@@ -162,16 +162,10 @@ The repository currently documents an Arch Linux workflow. Other distributions a
 
 ### 1. Install dependencies (Arch Linux)
 
-```bash
-sudo pacman -S --needed python wl-clipboard
-```
-
-Install Quickshell using an AUR helper (package availability may vary):
+Quickshell is available directly in the official Arch `extra` repository:
 
 ```bash
-yay -S quickshell
-# or
-paru -S quickshell
+sudo pacman -S --needed python wl-clipboard quickshell
 ```
 
 Optional font used by the interface:
