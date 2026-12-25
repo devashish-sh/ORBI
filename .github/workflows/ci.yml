@@ -48,7 +48,10 @@ jobs:
           /usr/lib/qt6/bin/qmllint \
             ui/components/ResultRow.qml \
             ui/components/PreviewDrawer.qml \
-            ui/components/SettingsOverlay.qml
+            ui/components/SettingsOverlay.qml \
+            ui/components/CardBackdropEffects.qml \
+            ui/components/BorderEffects.qml \
+            ui/components/LogoEasterEgg.qml
 
       - name: Lint shell.qml (syntax, bindings & JS analysis)
         run: |
