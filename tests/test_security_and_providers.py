@@ -663,6 +663,50 @@ class TestDaemonSocketLifecycle(unittest.IsolatedAsyncioTestCase):
             finally:
                 db.conn.close()
 
+    async def test_corrupt_config_reports_error_and_is_never_overwritten(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            sock_path = base / "orbi.sock"
+            cfg_path = base / "config.json"
+            broken_text = '{ "accent_color": "#7baa4a", BROKEN JSON'
+            cfg_path.write_text(broken_text, encoding="utf-8")
+
+            daemon = ORBIDaemon(
+                sock_path=sock_path,
+                data_dir=base / "data",
+                cache_dir=base / "cache",
+                config_path=cfg_path,
+            )
+            self.assertIsNotNone(daemon.config_error)
+            task = asyncio.create_task(daemon.run())
+            for _ in range(40):
+                if sock_path.exists():
+                    break
+                await asyncio.sleep(0.025)
+            try:
+                reader, writer = await asyncio.open_unix_connection(str(sock_path))
+
+                async def rpc(payload: dict) -> dict:
+                    writer.write((json.dumps(payload) + "\n").encode("utf-8"))
+                    await writer.drain()
+                    line = await asyncio.wait_for(reader.readline(), timeout=3.0)
+                    return json.loads(line.decode("utf-8"))
+
+                pong = await rpc({"cmd": "ping"})
+                self.assertTrue(pong.get("config_error"))
+
+                upd = await rpc({"cmd": "update_config", "patch": {"show_preview": False}})
+                self.assertFalse(upd["ok"])
+                self.assertIn("corrupt config", upd["error"].lower())
+                # Broken file MUST remain completely untouched!
+                self.assertEqual(cfg_path.read_text(encoding="utf-8"), broken_text)
+
+                await rpc({"cmd": "quit"})
+                writer.close()
+                await writer.wait_closed()
+            finally:
+                await asyncio.wait_for(task, timeout=3.0)
+
 
 if __name__ == "__main__":
     unittest.main()

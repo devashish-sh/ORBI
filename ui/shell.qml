@@ -534,6 +534,10 @@ ShellRoot {
                     resultsList.highlightMoveDuration = oldDur;
                 }
             });
+        } else if (ev === "ready") {
+            if (msg.config_error) {
+                showToast(msg.config_error);
+            }
         } else if (ev === "hidden_list") {
             hiddenApps = msg.items || [];
             if (msg.refresh) dispatchQuery(queryText);

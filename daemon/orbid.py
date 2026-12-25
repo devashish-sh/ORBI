@@ -140,15 +140,44 @@ def ensure_config_initialized(config_path: Path | None = None) -> Path:
     return target
 
 
-def load_config(config_path: Path | None = None) -> dict:
-    primary = ensure_config_initialized(config_path)
-    for p in (primary, ROOT_DIR / "config.example.json"):
-        if p.is_file():
-            try:
-                return json.loads(p.read_text(encoding="utf-8"))
-            except Exception:
-                pass
+def _load_example_defaults() -> dict:
+    src = ROOT_DIR / "config.example.json"
+    if src.is_file():
+        try:
+            data = json.loads(src.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            pass
     return {}
+
+
+def load_config_with_status(config_path: Path | None = None) -> tuple[dict, str | None]:
+    """Load config.json without ever overwriting a broken file.
+
+    Returns (config_dict, error_message_or_None).
+    """
+    primary = ensure_config_initialized(config_path)
+    if primary.is_file():
+        try:
+            raw = json.loads(primary.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict):
+                return (
+                    _load_example_defaults(),
+                    f"{primary} must contain a JSON object; using defaults (file left untouched).",
+                )
+            return raw, None
+        except Exception as exc:
+            return (
+                _load_example_defaults(),
+                f"Invalid JSON in {primary}: {exc}. Using defaults; fix the file manually before saving.",
+            )
+    return _load_example_defaults(), None
+
+
+def load_config(config_path: Path | None = None) -> dict:
+    cfg, _err = load_config_with_status(config_path)
+    return cfg
 
 
 def save_config(cfg: dict, config_path: Path | None = None) -> None:
@@ -171,7 +200,7 @@ class ORBIDaemon:
     ) -> None:
         self.sock_path = sock_path or resolve_sock_path()
         self.config_path = config_path or resolve_config_path()
-        self.config = load_config(self.config_path)
+        self.config, self.config_error = load_config_with_status(self.config_path)
         self.db = StateDB(
             data_dir or DATA_DIR,
             cache_dir or CACHE_DIR,
@@ -223,7 +252,14 @@ class ORBIDaemon:
                 if cmd == "ui_register":
                     is_ui = True
                     self.ui_writers.add(writer)
-                    await self.send_line(writer, {"event": "ready", "apps_count": len(self.router.apps.apps)})
+                    await self.send_line(
+                        writer,
+                        {
+                            "event": "ready",
+                            "apps_count": len(self.router.apps.apps),
+                            "config_error": self.config_error or "",
+                        },
+                    )
                     continue
 
                 if cmd == "ping":
@@ -234,6 +270,7 @@ class ORBIDaemon:
                             "ui_connected": len(self.ui_writers) > 0,
                             "apps": len(self.router.apps.apps),
                             "clipboard": len(self.db.list_clipboard(limit=200)),
+                            "config_error": self.config_error or "",
                         },
                     )
                     continue
@@ -268,6 +305,21 @@ class ORBIDaemon:
                 if cmd == "update_config":
                     patch = msg.get("patch")
                     if isinstance(patch, dict):
+                        if self.config_error:
+                            reloaded, reload_err = load_config_with_status(self.config_path)
+                            if reload_err:
+                                self.config_error = reload_err
+                                await self.send_line(
+                                    writer,
+                                    {
+                                        "event": "config_updated",
+                                        "ok": False,
+                                        "error": f"Refusing to overwrite corrupt config: {reload_err}",
+                                    },
+                                )
+                                continue
+                            self.config = reloaded
+                            self.config_error = None
                         if "keybindings" in patch:
                             ok_kb, err_kb = validate_keybindings_map(patch["keybindings"])
                             if not ok_kb:
@@ -335,11 +387,18 @@ class ORBIDaemon:
                     continue
 
                 if cmd == "rescan":
-                    self.config = load_config(self.config_path)
+                    self.config, self.config_error = load_config_with_status(self.config_path)
                     self.router.reload_config(self.config)
                     await asyncio.to_thread(self.icons.rebuild)
                     await asyncio.to_thread(self.router.apps.rescan)
-                    await self.send_line(writer, {"ok": True, "apps": len(self.router.apps.apps)})
+                    await self.send_line(
+                        writer,
+                        {
+                            "ok": True,
+                            "apps": len(self.router.apps.apps),
+                            "config_error": self.config_error or "",
+                        },
+                    )
                     continue
 
                 if cmd == "dmenu":
