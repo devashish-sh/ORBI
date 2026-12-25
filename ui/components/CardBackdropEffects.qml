@@ -86,16 +86,30 @@ Item {
 
         property color accent: backdropRoot.accentColor
         property real auraPhase: 0.0
+        property real _lastTickMs: 0.0
 
-        NumberAnimation on auraPhase {
-            from: 0.0
-            to: 1.0
-            duration: 6400
-            loops: Animation.Infinite
+        // Paced ~30 FPS wall-clock timer cuts Canvas CPU redraws in half vs 60 FPS NumberAnimation
+        // while keeping the 6.4s Aura glide silky smooth (0% CPU when launcher is closed).
+        Timer {
+            id: auraTimer
+            interval: 33
+            repeat: true
             running: backdropRoot.isOpen && auraBackdropCanvas.isAura
+            onRunningChanged: {
+                if (running) {
+                    auraBackdropCanvas._lastTickMs = Date.now();
+                    auraBackdropCanvas.requestPaint();
+                }
+            }
+            onTriggered: {
+                const now = Date.now();
+                const dt = Math.min(120, Math.max(0, now - auraBackdropCanvas._lastTickMs));
+                auraBackdropCanvas._lastTickMs = now;
+                auraBackdropCanvas.auraPhase = (auraBackdropCanvas.auraPhase + dt / 6400.0) % 1.0;
+                auraBackdropCanvas.requestPaint();
+            }
         }
 
-        onAuraPhaseChanged: requestPaint()
         onAccentChanged: requestPaint()
         onWidthChanged: requestPaint()
         onHeightChanged: requestPaint()

@@ -18,18 +18,32 @@ Canvas {
     opacity: cardOpacity
 
     property real animPhase: 0.0
+    property real _lastTickMs: 0.0
+    readonly property real cycleDurationMs: borderAnim === "orbit" ? 4200.0
+        : (borderAnim === "sweep" ? 3000.0
+        : (borderAnim === "breathe" ? 6000.0 : 9000.0))
 
-    NumberAnimation on animPhase {
-        from: 0.0
-        to: 1.0
-        duration: borderFxCanvas.borderAnim === "orbit" ? 4200
-            : (borderFxCanvas.borderAnim === "sweep" ? 3000
-            : (borderFxCanvas.borderAnim === "breathe" ? 6000 : 9000))
-        loops: Animation.Infinite
+    // Paced ~30 FPS wall-clock timer reduces software Canvas CPU use by ~50% vs 60 FPS (0% when closed)
+    Timer {
+        id: borderAnimTimer
+        interval: 33
+        repeat: true
         running: borderFxCanvas.isOpen && borderFxCanvas.hasAnim
+        onRunningChanged: {
+            if (running) {
+                borderFxCanvas._lastTickMs = Date.now();
+                borderFxCanvas.requestPaint();
+            }
+        }
+        onTriggered: {
+            const now = Date.now();
+            const dt = Math.min(120, Math.max(0, now - borderFxCanvas._lastTickMs));
+            borderFxCanvas._lastTickMs = now;
+            borderFxCanvas.animPhase = (borderFxCanvas.animPhase + dt / borderFxCanvas.cycleDurationMs) % 1.0;
+            borderFxCanvas.requestPaint();
+        }
     }
 
-    onAnimPhaseChanged: requestPaint()
     onStrokeColorChanged: requestPaint()
     onBorderStyleChanged: requestPaint()
     onBorderAnimChanged: requestPaint()
