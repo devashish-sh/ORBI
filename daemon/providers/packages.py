@@ -38,7 +38,7 @@ class PackagesProvider:
                         "type": "package",
                         "title": "Arch Package Search",
                         "subtitle": f"pacman + {self.helper}" if self.helper else "pacman",
-                        "body": "Examples:\n  p: neovim\n  p: btop\n  p: quickshell\n\nEnter installs/removes in terminal · Shift+Enter inspects package info.",
+                        "body": "Examples:\n  p: neovim\n  p: btop\n  p: quickshell\n\nEnter installs available or inspects installed packages · Shift+Enter inspects info · Alt+1 removes an installed package.",
                         "meta": [["Backend", self.helper or "pacman"]],
                         "actions": [],
                     },
@@ -71,7 +71,17 @@ class PackagesProvider:
         for p in pkgs[:limit]:
             installed = p["installed"]
             badge = "INSTALLED" if installed else p["repo"].upper()
-            install_label = "Remove Package" if installed else "Install Package"
+            actions = (
+                [
+                    {"id": "info", "label": "Inspect Info", "hint": "↵"},
+                    {"id": "remove", "label": "Remove Package", "hint": "Alt+1"},
+                ]
+                if installed
+                else [
+                    {"id": "install", "label": "Install Package", "hint": "↵"},
+                    {"id": "info", "label": "Inspect Info", "hint": "Shift+↵"},
+                ]
+            )
             results.append(
                 {
                     "id": f"pkg:{p['repo']}/{p['name']}:{'1' if installed else '0'}",
@@ -91,10 +101,7 @@ class PackagesProvider:
                             ["Version", p["version"]],
                             ["Status", "Installed" if installed else "Available"],
                         ],
-                        "actions": [
-                            {"id": "install", "label": install_label, "hint": "↵"},
-                            {"id": "info", "label": "Inspect Info", "hint": "Shift+↵"},
-                        ],
+                        "actions": actions,
                     },
                 }
             )
@@ -142,8 +149,8 @@ class PackagesProvider:
         out.sort(key=lambda p: (p["rank"], not p["installed"], p["name"]))
         return out[:limit]
 
-    def execute(self, item_id: str, action: str = "install") -> dict:
-        if action not in ("default", "install", "info", "alt"):
+    def execute(self, item_id: str, action: str = "default") -> dict:
+        if action not in ("default", "install", "info", "alt", "remove"):
             return {"ok": False, "close": False, "error": f"Unsupported package action: {action}"}
         if item_id in ("pkg_help", "pkg_none"):
             return {"ok": True, "close": False}
@@ -158,10 +165,13 @@ class PackagesProvider:
             return {"ok": False, "close": False, "error": f"Rejected unsafe package name: {name!r}"}
 
         quoted = shlex.quote(name)
-        if action in ("info", "alt"):
-            cmd = f"pacman -Si -- {quoted} || pacman -Qi -- {quoted}"
-        elif installed:
+        if action == "remove":
+            if not installed:
+                return {"ok": False, "close": False, "error": f"Package '{name}' is not installed"}
             cmd = f"sudo pacman -Rns -- {quoted}"
+        elif action in ("info", "alt") or installed:
+            # Plain Enter on an installed package safely inspects info; removal requires explicit 'remove'.
+            cmd = f"pacman -Si -- {quoted} || pacman -Qi -- {quoted}"
         else:
             cmd = f"{self.helper} -S -- {quoted}" if self.helper else f"sudo pacman -S -- {quoted}"
 

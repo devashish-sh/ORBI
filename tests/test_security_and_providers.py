@@ -164,6 +164,28 @@ class TestPackagesValidation(unittest.TestCase):
             self.assertFalse(res_flag["ok"])
             popen.assert_not_called()
 
+    def test_installed_package_enter_inspects_never_removes_and_remove_is_explicit(self) -> None:
+        prov = PackagesProvider({})
+        with patch("providers.packages.subprocess.Popen") as popen:
+            # Plain Enter (default) on an installed package MUST inspect info, NEVER remove
+            res_def = prov.execute("pkg:extra/neovim:1", "default")
+            self.assertTrue(res_def["ok"])
+            cmd_def = " ".join(popen.call_args[0][0])
+            self.assertIn("pacman -Si", cmd_def)
+            self.assertNotIn("-Rns", cmd_def)
+
+            # Explicit 'remove' on installed package runs sudo pacman -Rns
+            res_rm = prov.execute("pkg:extra/neovim:1", "remove")
+            self.assertTrue(res_rm["ok"])
+            cmd_rm = " ".join(popen.call_args[0][0])
+            self.assertIn("sudo pacman -Rns -- neovim", cmd_rm)
+
+            # Explicit 'remove' on uninstalled package is rejected
+            popen.reset_mock()
+            res_bad = prov.execute("pkg:extra/neovim:0", "remove")
+            self.assertFalse(res_bad["ok"])
+            popen.assert_not_called()
+
 
 class TestCtrlDAndActionAllowlists(unittest.TestCase):
     def setUp(self) -> None:

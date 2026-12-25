@@ -79,7 +79,7 @@ class ProviderRouter:
             )
         if text.lower().startswith("p:"):
             return (
-                {"id": "packages", "label": "ARCH PKGS", "glyph": "󰏖", "hint": "↵ Action · Shift+↵ Inspect Info"},
+                {"id": "packages", "label": "ARCH PKGS", "glyph": "󰏖", "hint": "↵ Info / Install · Shift+↵ Inspect · Alt+1 Remove"},
                 self.packages.search(text[2:], limit=20),
             )
         if text.startswith(";"):
