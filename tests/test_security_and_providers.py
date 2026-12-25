@@ -266,6 +266,78 @@ class TestCtrlDAndActionAllowlists(unittest.TestCase):
             self.assertEqual(res.get("toast"), "Pinned")
             p_clip.assert_not_called()
 
+    def test_app_search_fuzzy_word_generic_keywords_and_typo(self) -> None:
+        mock_apps = [
+            {
+                "id": "app:google-chrome.desktop",
+                "desktop_id": "google-chrome.desktop",
+                "name": "Google Chrome",
+                "generic": "Web Browser",
+                "comment": "Access the Internet",
+                "keywords": "web browser internet",
+                "categories": ["Network", "WebBrowser"],
+                "exec": "google-chrome-stable",
+                "terminal": False,
+                "workdir": "",
+                "icon_name": "google-chrome",
+                "icon_path": "",
+                "actions": [],
+                "category": "Browser",
+            },
+            {
+                "id": "app:libreoffice-writer.desktop",
+                "desktop_id": "libreoffice-writer.desktop",
+                "name": "LibreOffice Writer",
+                "generic": "Word Processor",
+                "comment": "Create documents",
+                "keywords": "document text office docx",
+                "categories": ["Office", "WordProcessor"],
+                "exec": "libreoffice --writer",
+                "terminal": False,
+                "workdir": "",
+                "icon_name": "libreoffice-writer",
+                "icon_path": "",
+                "actions": [],
+                "category": "Office",
+            },
+            {
+                "id": "app:org.kde.dolphin.desktop",
+                "desktop_id": "org.kde.dolphin.desktop",
+                "name": "Dolphin",
+                "generic": "File Manager",
+                "comment": "Manage your files",
+                "keywords": "files folders directory",
+                "categories": ["System", "FileManager"],
+                "exec": "dolphin",
+                "terminal": False,
+                "workdir": "",
+                "icon_name": "system-file-manager",
+                "icon_path": "",
+                "actions": [],
+                "category": "Files",
+            },
+        ]
+        self.router.apps.apps = mock_apps
+        self.router.apps.by_id = {a["id"]: a for a in mock_apps}
+
+        # Word substring matches
+        chrome_hits = [r["title"] for r in self.router.apps.search("chrome")]
+        self.assertEqual(chrome_hits, ["Google Chrome"])
+
+        writer_hits = [r["title"] for r in self.router.apps.search("writer")]
+        self.assertEqual(writer_hits, ["LibreOffice Writer"])
+
+        # Small typo tolerance ("chorme" -> Google Chrome, "writre" -> LibreOffice Writer)
+        self.assertIn("Google Chrome", [r["title"] for r in self.router.apps.search("chorme")])
+        self.assertIn("LibreOffice Writer", [r["title"] for r in self.router.apps.search("writre")])
+
+        # Generic name & keywords at lower weight
+        self.assertIn("Google Chrome", [r["title"] for r in self.router.apps.search("browser")])
+        self.assertIn("LibreOffice Writer", [r["title"] for r in self.router.apps.search("docx")])
+
+        # Unrelated app must not leak into clean search
+        self.assertNotIn("Dolphin", chrome_hits)
+
     def test_keybinding_validation_blocks_bare_typing_keys_and_duplicates(self) -> None:
         for good in ("Ctrl+F", "Alt+H", "Ctrl+Shift+D", "Ctrl+,", "Delete", "Insert", "F2", "F12"):
             self.assertTrue(is_valid_keybind_combo(good), f"expected valid: {good}")

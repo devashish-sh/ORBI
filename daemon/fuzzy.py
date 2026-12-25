@@ -3,7 +3,34 @@
 from __future__ import annotations
 
 
-def fuzzy_score(query: str, text: str) -> float:
+import re
+
+_WORD_SPLIT_RE = re.compile(r"[\s\-_./:()]+")
+
+
+def _damerau_levenshtein_le1(a: str, b: str) -> bool:
+    """Fast O(n) check: True iff Damerau-Levenshtein distance between `a` and `b` is <= 1."""
+    la, lb = len(a), len(b)
+    if abs(la - lb) > 1:
+        return False
+    if a == b:
+        return True
+    i = 0
+    while i < la and i < lb and a[i] == b[i]:
+        i += 1
+    # Adjacent transposition (e.g. "chorme" vs "chrome")
+    if la == lb and i + 1 < la and a[i] == b[i + 1] and a[i + 1] == b[i] and a[i + 2 :] == b[i + 2 :]:
+        return True
+    # Substitution
+    if la == lb:
+        return a[i + 1 :] == b[i + 1 :]
+    # Insertion or deletion
+    if la > lb:
+        return a[i + 1 :] == b[i:]
+    return a[i:] == b[i + 1 :]
+
+
+def fuzzy_score(query: str, text: str, allow_subsequence: bool = True) -> float:
     """Return a positive relevance score if `query` matches `text`, else 0.0."""
     q = query.strip().lower()
     if not q:
@@ -37,7 +64,19 @@ def fuzzy_score(query: str, text: str) -> float:
             total += s
         return (total / len(tokens)) * 0.92
 
-    # Subsequence fuzzy match with word-boundary & consecutive-character bonuses
+    # 1-character typo tolerance against words or word prefixes (queries >= 4 chars)
+    if len(q) >= 4:
+        for word in _WORD_SPLIT_RE.split(t):
+            if not word:
+                continue
+            cand = word[: len(q)] if len(word) > len(q) else word
+            if _damerau_levenshtein_le1(q, word) or (len(cand) >= 4 and _damerau_levenshtein_le1(q, cand)):
+                return 240.0 + (len(q) / max(1, len(word))) * 40.0
+
+    # Subsequence fuzzy match (queries >= 3 chars; disabled for noisy keyword bags)
+    if not allow_subsequence or len(q) < 3:
+        return 0.0
+
     qi = 0
     qlen = len(q)
     score = 0.0
@@ -64,6 +103,8 @@ def fuzzy_score(query: str, text: str) -> float:
         return 0.0
 
     span = (ti - first_match + 1) if first_match >= 0 else len(t)
+    if (qlen / max(1, span)) < 0.45:
+        return 0.0
     compactness = (qlen / max(1, span)) * 60.0
     length_penalty = min(len(t) * 0.4, 30.0)
     return max(1.0, score + compactness - length_penalty)

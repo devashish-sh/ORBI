@@ -191,12 +191,33 @@ class AppsProvider:
             if not q:
                 match_score = 1.0
             else:
-                name_low = app["name"].lower()
                 ql = q.lower()
-                if not name_low.startswith(ql):
-                    continue
-                # Exact match ranks highest, then shorter/tighter prefix match
-                match_score = 1000.0 if name_low == ql else (600.0 + (len(ql) / max(1, len(name_low))) * 200.0)
+                if len(ql) == 1:
+                    # Single-char query: match start of app name or start of any word in name
+                    name_low = app["name"].lower()
+                    if name_low.startswith(ql):
+                        match_score = 700.0
+                    elif any(w.startswith(ql) for w in re.split(r"[\s\-_]+", name_low) if w):
+                        match_score = 450.0
+                    else:
+                        continue
+                else:
+                    name_score = fuzzy_score(q, app["name"])
+                    extra_score = 0.0
+                    if len(ql) >= 3:
+                        if app.get("generic"):
+                            extra_score = max(
+                                extra_score,
+                                fuzzy_score(q, app["generic"], allow_subsequence=False) * 0.55,
+                            )
+                        if app.get("keywords"):
+                            extra_score = max(
+                                extra_score,
+                                fuzzy_score(q, app["keywords"], allow_subsequence=False) * 0.45,
+                            )
+                    match_score = max(name_score, extra_score)
+                    if match_score <= 0.0:
+                        continue
             scored.append((match_score, is_fav, boost, app))
 
         if q:
