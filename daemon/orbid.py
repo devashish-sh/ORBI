@@ -11,6 +11,7 @@ Manages:
 from __future__ import annotations
 
 import asyncio
+import fcntl
 import json
 import logging
 from logging.handlers import RotatingFileHandler
@@ -321,6 +322,49 @@ class ORBIDaemon:
         self.dmenu_waiters: dict[str, asyncio.Future] = {}
         self.server: asyncio.AbstractServer | None = None
         self._stop_event = asyncio.Event()
+        self.lock_path = self.sock_path.with_suffix(".lock")
+        self._lock_fd: int | None = None
+
+    def _acquire_instance_lock(self) -> bool:
+        """Acquire a non-blocking exclusive flock so a second daemon never hijacks the socket."""
+        if self.lock_path.is_symlink():
+            raise RuntimeError(f"Refusing symlink lock file: {self.lock_path}")
+        flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(str(self.lock_path), flags, 0o600)
+        try:
+            st = os.fstat(fd)
+            if st.st_uid != os.getuid():
+                os.close(fd)
+                raise RuntimeError(f"Refusing lock file not owned by current user: {self.lock_path}")
+            os.fchmod(fd, 0o600)
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            os.close(fd)
+            logger.info("Another ORBI daemon already holds %s; exiting cleanly.", self.lock_path)
+            return False
+        except Exception:
+            os.close(fd)
+            raise
+        try:
+            os.ftruncate(fd, 0)
+            os.lseek(fd, 0, os.SEEK_SET)
+            os.write(fd, f"{os.getpid()}\n".encode("ascii"))
+        except OSError:
+            pass
+        self._lock_fd = fd
+        return True
+
+    def _release_instance_lock(self) -> None:
+        if self._lock_fd is not None:
+            try:
+                fcntl.flock(self._lock_fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+            try:
+                os.close(self._lock_fd)
+            except OSError:
+                pass
+            self._lock_fd = None
 
     async def push_ui(self, payload: dict) -> bool:
         data = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
@@ -565,34 +609,43 @@ class ORBIDaemon:
                 pass
 
     async def run(self) -> None:
-        if self.sock_path.is_symlink():
-            raise RuntimeError(f"Refusing symlink socket path: {self.sock_path}")
-        if self.sock_path.exists():
-            st = self.sock_path.lstat()
-            if st.st_uid != os.getuid():
-                raise RuntimeError(f"Refusing socket not owned by current user: {self.sock_path}")
+        if not self._acquire_instance_lock():
+            self.db.conn.close()
+            return
+        try:
+            if self.sock_path.is_symlink():
+                raise RuntimeError(f"Refusing symlink socket path: {self.sock_path}")
+            if self.sock_path.exists():
+                st = self.sock_path.lstat()
+                if st.st_uid != os.getuid():
+                    raise RuntimeError(f"Refusing socket not owned by current user: {self.sock_path}")
+                self.sock_path.unlink(missing_ok=True)
+            self.server = await asyncio.start_unix_server(
+                self.handle_client, path=str(self.sock_path), limit=4 * 1024 * 1024
+            )
+            os.chmod(self.sock_path, 0o600)
+
+            await self.router.clipboard.start_watchers()
+
+            loop = asyncio.get_running_loop()
+            for sig in (signal.SIGINT, signal.SIGTERM):
+                try:
+                    loop.add_signal_handler(sig, self._stop_event.set)
+                except (NotImplementedError, RuntimeError):
+                    pass
+
+            await self._stop_event.wait()
+        finally:
+            await self.router.clipboard.stop_watchers()
+            if self.server:
+                self.server.close()
+                await self.server.wait_closed()
             self.sock_path.unlink(missing_ok=True)
-        self.server = await asyncio.start_unix_server(
-            self.handle_client, path=str(self.sock_path), limit=4 * 1024 * 1024
-        )
-        os.chmod(self.sock_path, 0o600)
-
-        await self.router.clipboard.start_watchers()
-
-        loop = asyncio.get_running_loop()
-        for sig in (signal.SIGINT, signal.SIGTERM):
             try:
-                loop.add_signal_handler(sig, self._stop_event.set)
-            except (NotImplementedError, RuntimeError):
+                self.db.conn.close()
+            except Exception:
                 pass
-
-        await self._stop_event.wait()
-
-        await self.router.clipboard.stop_watchers()
-        if self.server:
-            self.server.close()
-            await self.server.wait_closed()
-        self.sock_path.unlink(missing_ok=True)
+            self._release_instance_lock()
 
 
 def main() -> None:

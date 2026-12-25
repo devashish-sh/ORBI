@@ -744,6 +744,42 @@ class TestDaemonSocketLifecycle(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(daemon.db.clipboard_ttl_days, 0)
             daemon.db.conn.close()
 
+    async def test_second_daemon_respects_lock_and_preserves_active_socket(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            sock_path = base / "orbi.sock"
+            cfg_path = base / "config.json"
+            save_config({"clipboard_watch": False}, cfg_path)
+
+            d1 = ORBIDaemon(sock_path=sock_path, data_dir=base / "data", cache_dir=base / "cache", config_path=cfg_path)
+            t1 = asyncio.create_task(d1.run())
+            for _ in range(40):
+                if sock_path.exists():
+                    break
+                await asyncio.sleep(0.025)
+            self.assertTrue(sock_path.exists())
+
+            try:
+                # Start a second daemon on the same socket -> must exit immediately WITHOUT touching sock_path
+                d2 = ORBIDaemon(sock_path=sock_path, data_dir=base / "data", cache_dir=base / "cache", config_path=cfg_path)
+                await asyncio.wait_for(d2.run(), timeout=2.0)
+
+                # First daemon's socket must still exist and answer pings!
+                self.assertTrue(sock_path.exists())
+                reader, writer = await asyncio.open_unix_connection(str(sock_path))
+                writer.write(b'{"cmd":"ping"}\n')
+                await writer.drain()
+                resp = json.loads((await asyncio.wait_for(reader.readline(), timeout=2.0)).decode("utf-8"))
+                self.assertTrue(resp["ok"])
+
+                writer.write(b'{"cmd":"quit"}\n')
+                await writer.drain()
+                await asyncio.wait_for(reader.readline(), timeout=2.0)
+                writer.close()
+                await writer.wait_closed()
+            finally:
+                await asyncio.wait_for(t1, timeout=3.0)
+
 
 if __name__ == "__main__":
     unittest.main()
