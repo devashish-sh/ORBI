@@ -338,6 +338,62 @@ class TestCtrlDAndActionAllowlists(unittest.TestCase):
         # Unrelated app must not leak into clean search
         self.assertNotIn("Dolphin", chrome_hits)
 
+    def test_windows_provider_lua_dispatch_legacy_fallback_and_errors(self) -> None:
+        from subprocess import CompletedProcess
+        from providers.windows import parse_hyprland_version
+
+        self.assertEqual(parse_hyprland_version('{"version":"0.57.2"}'), (0, 57))
+        self.assertEqual(parse_hyprland_version("Hyprland 0.54.1 built from branch"), (0, 54))
+
+        # Hyprland 0.57+ -> Lua hl.dsp.* syntax
+        wp = self.router.windows
+        wp._use_lua_dispatch = None
+        calls: list[list[str]] = []
+
+        def fake_run_lua(cmd, **_kw):
+            calls.append(list(cmd))
+            if cmd[:2] == ["hyprctl", "version"]:
+                return CompletedProcess(cmd, 0, '{"version":"0.57.2"}', "")
+            if cmd[:2] == ["hyprctl", "activeworkspace"]:
+                return CompletedProcess(cmd, 0, '{"id":3,"name":"3"}', "")
+            return CompletedProcess(cmd, 0, "ok\n", "")
+
+        with patch("providers.windows.subprocess.run", side_effect=fake_run_lua):
+            self.assertTrue(wp.execute("win:0x1234abcd", "focus")["ok"])
+            self.assertTrue(wp.execute("win:0x1234abcd", "move")["ok"])
+            self.assertTrue(wp.execute("win:0x1234abcd", "delete")["ok"])
+            self.assertFalse(wp.execute("win:not-a-hex;bad", "focus")["ok"])
+
+        dispatch_cmds = [c[2] for c in calls if c[:2] == ["hyprctl", "dispatch"]]
+        self.assertEqual(dispatch_cmds[0], 'hl.dsp.focus({ window = "address:0x1234abcd" })')
+        self.assertEqual(dispatch_cmds[1], 'hl.dsp.window.move({ workspace = 3, window = "address:0x1234abcd" })')
+        self.assertEqual(dispatch_cmds[2], 'hl.dsp.window.close({ window = "address:0x1234abcd" })')
+
+        # Pre-0.57 -> legacy syntax
+        wp._use_lua_dispatch = None
+        legacy_calls: list[list[str]] = []
+
+        def fake_run_legacy(cmd, **_kw):
+            legacy_calls.append(list(cmd))
+            if cmd[:2] == ["hyprctl", "version"]:
+                return CompletedProcess(cmd, 0, '{"version":"0.54.0"}', "")
+            return CompletedProcess(cmd, 0, "ok\n", "")
+
+        with patch("providers.windows.subprocess.run", side_effect=fake_run_legacy):
+            self.assertTrue(wp.execute("win:0xdeadbeef", "focus")["ok"])
+        self.assertIn(["hyprctl", "dispatch", "focuswindow", "address:0xdeadbeef"], legacy_calls)
+
+        # Non-zero exit or error stdout MUST fail and NOT report "Window closed"
+        wp._use_lua_dispatch = True
+        with patch(
+            "providers.windows.subprocess.run",
+            return_value=CompletedProcess(["hyprctl"], 7, "error: syntax error\n", ""),
+        ):
+            res = wp.execute("win:0xdeadbeef", "delete")
+            self.assertFalse(res["ok"])
+            self.assertIn("syntax error", res["error"])
+            self.assertNotEqual(res.get("toast"), "Window closed")
+
     def test_keybinding_validation_blocks_bare_typing_keys_and_duplicates(self) -> None:
         for good in ("Ctrl+F", "Alt+H", "Ctrl+Shift+D", "Ctrl+,", "Delete", "Insert", "F2", "F12"):
             self.assertTrue(is_valid_keybind_combo(good), f"expected valid: {good}")
