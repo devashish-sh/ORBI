@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <a href="#features">Features</a> · <a href="#screenshots--demo">Screenshots & Demo</a> · <a href="#installation">Installation</a> · <a href="#usage">Usage</a> · <a href="#plugins">Plugins</a> · <a href="#security--privacy">Security & Privacy</a> · <a href="#roadmap">Roadmap</a>
+  <a href="#features">Features</a> · <a href="#screenshots--demo">Screenshots</a> · <a href="#installation">Installation</a> · <a href="#usage">Usage</a> · <a href="#plugins">Plugins</a> · <a href="#security--privacy">Security</a> · <a href="#troubleshooting">Troubleshooting</a> · <a href="#roadmap">Roadmap</a>
 </p>
 
 ---
@@ -65,11 +65,11 @@ Suggested walkthrough: open launcher → app search → preview pane → clipboa
 
 ### Application launcher
 
-- Scans XDG `.desktop` application entries, including common system and Flatpak export locations.
-- Prefix-based app search with category labels and icon resolution.
+- Scans XDG `.desktop` application entries (including Flatpak exports) and watches application folders automatically so newly installed or removed apps appear without restarting.
+- Fuzzy and 1-typo-tolerant search across app names, generic descriptions, and keywords, with category badges and icon resolution.
 - Favorites, hidden apps, and frecency-based ordering stored locally.
-- Supports desktop-entry actions where available.
-- Can launch terminal applications in a detected terminal emulator.
+- Supports desktop-entry actions (`Alt+1..3` or click in preview).
+- Launches terminal applications in your detected or configured terminal emulator.
 
 ### Command palette modes
 
@@ -149,16 +149,17 @@ printf 'One\nTwo\nThree\n' | orbi --dmenu -p "Choose"
 
 ## Installation
 
-### Supported environment
+### Supported environment & minimum versions
 
-The current installation script explicitly checks for:
+| Dependency | Minimum / Tested | Notes |
+|---|---|---|
+| **Hyprland** | `0.57+` (Lua config) | Tested on `0.57.2`; window provider falls back to legacy `hyprctl dispatch` on `< 0.57` |
+| **Quickshell** | `0.3+` (`qs` / `quickshell`) | Available in Arch `extra` |
+| **Python** | `3.11+` | Standard library only (no `pip` packages) |
+| **wl-clipboard** | Any (`wl-copy`, `wl-paste`) | Required for clipboard copy/history |
+| **JetBrainsMono Nerd Font** | Any | Required for UI icons and glyphs |
 
-- Hyprland's `hyprctl`
-- Wayland clipboard tools: `wl-copy` and `wl-paste`
-- Python 3
-- Quickshell (`qs` or `quickshell`)
-
-The repository currently documents an Arch Linux workflow. Other distributions and compositors are **not yet validated**. ORBI should be treated as a Hyprland-focused project, not a general-purpose launcher for every Wayland desktop.
+Other Linux distributions and non-Hyprland Wayland compositors are **not yet validated**.
 
 ### 1. Install dependencies (Arch Linux)
 
@@ -238,7 +239,9 @@ All action shortcuts below can be viewed and rebound live inside **Settings → 
 | Key (Default) | Action | Customizable in Settings |
 |---|---|---|
 | `↑` / `↓` | Move selection up / down | Core navigation |
-| `Enter` | Open / run the selected item | Core navigation |
+| `Enter` | Primary action (Launch / Copy / Focus / Inspect installed pkg / Install new pkg) | Core navigation |
+| `Shift + Enter` | Secondary action (Run in Terminal / Pin / Move Window Here / Inspect Info) | Core navigation |
+| `Alt + 1..3` | Trigger numbered preview actions (Desktop sub-actions / Remove installed pkg) | Core navigation |
 | `Esc` | Close Settings or close ORBI | Core navigation |
 | `Ctrl + F` | Favorite / unfavorite selected app (Apps mode) | Yes |
 | `Ctrl + H` | Hide selected app (Apps mode) | Yes |
@@ -246,7 +249,7 @@ All action shortcuts below can be viewed and rebound live inside **Settings → 
 | `Ctrl + L` | Clear the search field | Yes |
 | `Ctrl + ,` | Open / close the Settings overlay | Yes |
 
-> To keep typing safe and uncluttered, shortcuts require `Ctrl` / `Alt` (or `Delete` / `Insert` / `F1–F12`) and duplicate bindings are blocked. Secondary item actions (Pin, Move Here, Run in Terminal, Inspect Info, and desktop-entry actions) remain clickable directly inside the right-hand preview drawer.
+> To keep typing safe and uncluttered, custom shortcuts require `Ctrl` / `Alt` (or `Delete` / `Insert` / `F1–F12`) and duplicate bindings are blocked. All secondary actions are also clickable directly inside the right-hand preview drawer.
 
 ### CLI commands
 
@@ -355,16 +358,45 @@ Plugins run with the same user permissions as ORBI. Only install plugins from so
 
 ## Security & Privacy
 
-ORBI is a local desktop utility and does not need a cloud account. However, local execution and local storage still create security and privacy responsibilities.
+- **Clipboard history:** opt-in by default (`"clipboard_watch": false`), fail-closed MIME sensitivity check (skips password-manager hints or failed/timed-out checks), live toggle/clear + TTL expiration, and `0700` / `0600` file permissions (not application-encrypted on disk).
+- **Shell & plugins:** execute as your user. Plugins reject symlinks, world-writable scripts, and non-user-owned files, and can be disabled with `"plugins_enabled": false`.
+- **Packages & calculator:** package names are validated against ALPM rules and quoted with `--` (removal requires explicit `Alt+1` / click, never plain `Enter`); calculator uses a restricted AST with length, depth, and integer-size limits (no `eval()`).
+- **Local socket:** bound at `$XDG_RUNTIME_DIR/orbi.sock` (or `0700` `/tmp/orbi-<uid>/orbi.sock`) with `0600` permissions and an exclusive single-instance lock.
 
-- **Clipboard data:** clipboard monitoring is opt-in by default (`"clipboard_watch": false`), checks Wayland MIME types fail-closed (skips saving if password-manager hints appear or if the MIME check fails/times out), supports live pause/clear in Settings plus TTL expiration (`clipboard_ttl_days`), and enforces `0700` directory / `0600` file permissions on SQLite and cached PNGs. Records are not application-encrypted on disk.
-- **Shell mode:** commands are executed as your user. This is intended behavior, but it means a mistaken or malicious command can modify or delete your files.
-- **Plugins:** executable plugin files can run arbitrary code as your user. ORBI refuses symlinks, world-writable scripts, and non-user-owned scripts, and plugins can be disabled via `"plugins_enabled": false`. Review plugins before installation.
-- **Package actions:** package names are strictly validated against Arch ALPM rules and quoted with `--` before launching terminal commands; install/remove operations still require your normal system authorization (`sudo`).
-- **Calculator safety:** expressions are parsed via a restricted AST with length, nesting depth, node-count, factorial, bit-shift, and integer bit-length limits.
-- **Local socket:** the daemon binds `$XDG_RUNTIME_DIR/orbi.sock` (or a verified `0700` per-user `/tmp/orbi-<uid>/orbi.sock` fallback) with `0600` owner-only permissions.
-- **Application launching:** desktop-entry launch commands originate from installed application metadata. Only install software you trust.
-- **No third-party security certification:** ORBI includes an automated unit/security test suite and GitHub Actions CI, but has not undergone an independent external audit.
+---
+
+## Updating & Uninstalling
+
+### Update
+
+```bash
+cd /path/to/ORBI
+git pull
+orbi quit && orbi daemon
+```
+
+### Uninstall
+
+```bash
+cd /path/to/ORBI
+./uninstall.sh
+```
+
+`uninstall.sh` stops the daemon/UI and removes symlinks and desktop files while preserving your configuration and history. To delete all local data as well:
+
+```bash
+rm -rf ~/.config/orbi ~/.local/share/orbi ~/.cache/orbi ~/.local/state/orbi
+```
+
+---
+
+## Troubleshooting
+
+- **Check daemon & UI health:** run `orbi status`. Both `ok: true` and `ui_connected: true` should be reported.
+- **Inspect logs:** daemon and Quickshell logs are written to `~/.local/state/orbi/orbid.log` and `~/.local/state/orbi/orbi-ui.log`.
+- **Syntax error in `config.json`:** ORBI falls back to defaults and refuses to overwrite your broken file; fix the JSON syntax in `~/.config/orbi/config.json` and run `orbi rescan`.
+- **Missing icons / boxes in UI:** install `ttf-jetbrains-mono-nerd` (`sudo pacman -S --needed ttf-jetbrains-mono-nerd`) and restart with `orbi quit && orbi daemon`.
+- **Terminal actions report no terminal found:** install a supported terminal (`kitty`, `foot`, `alacritty`, `ghostty`, `wezterm`, `konsole`, `xterm`) or set `"terminal"` in `~/.config/orbi/config.json`.
 
 ---
 
@@ -377,14 +409,10 @@ ORBI is a local desktop utility and does not need a cloud account. However, loca
 
 ## Roadmap
 
-- [x] Move configuration into the XDG config directory (`~/.config/orbi/config.json`) and lock data/cache to `0700` / `0600`.
-- [x] Make clipboard capture opt-in, add live toggle/clear controls in Settings, skip password-manager hints, and support TTL expiration.
-- [x] Fix `Ctrl+D` routing and enforce strict backend action allowlists across every provider.
-- [x] Harden calculator limits, package name validation/quoting, plugin ownership checks, and per-user fallback socket directory.
-- [x] Add automated unit/security/daemon tests (`tests/`) and GitHub Actions CI (`.github/workflows/ci.yml`).
-- [ ] Validate on clean Arch + Hyprland installations and publish reproducible benchmark results.
-- [ ] Add tagged releases, version numbers, checksums, and rollback instructions.
-- [ ] Expand platform support only after testing other compositors/distributions.
+- [ ] Validate clean-install behavior on a fresh Arch + Hyprland VM and publish reproducible benchmark results.
+- [ ] Publish versioned GitHub releases (`v0.1.0`) with checksums.
+- [ ] Add file search and expanded emoji dataset.
+- [ ] Expand compositor/distribution support only after live testing.
 
 ---
 
