@@ -162,17 +162,16 @@ The repository currently documents an Arch Linux workflow. Other distributions a
 
 ### 1. Install dependencies (Arch Linux)
 
-Quickshell is available directly in the official Arch `extra` repository:
+Quickshell and the required Nerd Font icon typeface are available in the official Arch `extra` repository:
 
 ```bash
-sudo pacman -S --needed python wl-clipboard quickshell
+sudo pacman -S --needed python wl-clipboard quickshell ttf-jetbrains-mono-nerd
 ```
 
-Optional font used by the interface:
+**Fonts used by the UI:**
 
-```bash
-sudo pacman -S --needed ttf-jetbrains-mono-nerd
-```
+- **JetBrainsMono Nerd Font** (`ttf-jetbrains-mono-nerd`, **required**): provides monospace text and all UI icons/glyphs.
+- **Manrope** (`ttf-manrope` from AUR, recommended): primary UI sans-serif typeface used throughout ORBI (`yay -S ttf-manrope` or `paru -S ttf-manrope`; Qt falls back to your system sans-serif if omitted).
 
 ORBI's Python code uses the standard library; no Python packages from pip are currently required.
 

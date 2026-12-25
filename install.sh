@@ -27,6 +27,15 @@ if (( ${#missing[@]} > 0 )); then
     exit 1
 fi
 
+if command -v fc-list >/dev/null 2>&1; then
+    if ! fc-list : family | grep -qi "JetBrainsMono Nerd Font"; then
+        echo "  Note: JetBrainsMono Nerd Font not detected (required for icons): sudo pacman -S --needed ttf-jetbrains-mono-nerd"
+    fi
+    if ! fc-list : family | grep -qi "Manrope"; then
+        echo "  Note: Manrope font not detected (recommended UI font): yay -S ttf-manrope"
+    fi
+fi
+
 echo "==> 2/3 Installing CLI symlink, Quickshell UI & app icon..."
 chmod +x "$ROOT_DIR/bin/orbi" "$ROOT_DIR/daemon/orbid.py" "$ROOT_DIR/plugins/"*.py 2>/dev/null || true
 mkdir -p "$LOCAL_BIN" "$QS_DIR"
