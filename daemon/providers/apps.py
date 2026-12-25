@@ -72,22 +72,67 @@ def _classify_category(app: dict, overrides: dict[str, str] | None = None) -> st
 
 
 class AppsProvider:
-    def __init__(self, db: StateDB, icons: IconResolver, config: dict) -> None:
+    def __init__(
+        self,
+        db: StateDB,
+        icons: IconResolver,
+        config: dict,
+        app_dirs: list[Path] | None = None,
+    ) -> None:
         self.db = db
         self.icons = icons
         self.config = config
+        self._custom_app_dirs = app_dirs
         self.apps: list[dict] = []
         self.by_id: dict[str, dict] = {}
+        self._dir_snapshot: tuple = ()
         self.rescan()
 
-    def rescan(self) -> None:
+    def _app_dirs(self) -> list[Path]:
+        if self._custom_app_dirs is not None:
+            return list(self._custom_app_dirs)
         xdg_data = os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":")
-        dirs = [
+        return [
             Path.home() / ".local/share/applications",
             Path.home() / ".local/share/flatpak/exports/share/applications",
             Path("/var/lib/flatpak/exports/share/applications"),
             *(Path(d) / "applications" for d in xdg_data if d),
         ]
+
+    def _snapshot_dirs(self) -> tuple:
+        snap: list[tuple] = []
+        for d in self._app_dirs():
+            if not d.is_dir():
+                snap.append((str(d), None, ()))
+                continue
+            try:
+                dir_mtime = d.stat().st_mtime_ns
+                files: list[tuple[str, int]] = []
+                with os.scandir(d) as it:
+                    for entry in it:
+                        if not entry.name.endswith(".desktop"):
+                            continue
+                        try:
+                            files.append((entry.name, entry.stat(follow_symlinks=True).st_mtime_ns))
+                        except OSError:
+                            continue
+                files.sort()
+                snap.append((str(d), dir_mtime, tuple(files)))
+            except OSError:
+                snap.append((str(d), None, ()))
+        return tuple(snap)
+
+    def check_for_changes(self) -> bool:
+        """Return True and rescan if any watched application folder changed."""
+        current = self._snapshot_dirs()
+        if current == self._dir_snapshot:
+            return False
+        self.rescan()
+        return True
+
+    def rescan(self) -> None:
+        dirs = self._app_dirs()
+        self._dir_snapshot = self._snapshot_dirs()
 
         seen: set[str] = set()
         entries: list[dict] = []

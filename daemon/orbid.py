@@ -324,6 +324,21 @@ class ORBIDaemon:
         self._stop_event = asyncio.Event()
         self.lock_path = self.sock_path.with_suffix(".lock")
         self._lock_fd: int | None = None
+        self._app_watch_interval: float = 3.0
+        self._app_watch_task: asyncio.Task | None = None
+
+    async def _watch_app_dirs(self) -> None:
+        """Periodically check XDG application dirs so newly installed/removed apps appear live."""
+        while True:
+            try:
+                await asyncio.sleep(self._app_watch_interval)
+                changed = await asyncio.to_thread(self.router.apps.check_for_changes)
+                if changed:
+                    logger.info("Detected desktop application change; indexed %d apps.", len(self.router.apps.apps))
+            except asyncio.CancelledError:
+                break
+            except Exception as exc:
+                logger.warning("Application folder watcher error: %s", exc)
 
     def _acquire_instance_lock(self) -> bool:
         """Acquire a non-blocking exclusive flock so a second daemon never hijacks the socket."""
@@ -626,6 +641,7 @@ class ORBIDaemon:
             os.chmod(self.sock_path, 0o600)
 
             await self.router.clipboard.start_watchers()
+            self._app_watch_task = asyncio.create_task(self._watch_app_dirs())
 
             loop = asyncio.get_running_loop()
             for sig in (signal.SIGINT, signal.SIGTERM):
@@ -636,6 +652,10 @@ class ORBIDaemon:
 
             await self._stop_event.wait()
         finally:
+            if self._app_watch_task is not None:
+                self._app_watch_task.cancel()
+                await asyncio.gather(self._app_watch_task, return_exceptions=True)
+                self._app_watch_task = None
             await self.router.clipboard.stop_watchers()
             if self.server:
                 self.server.close()

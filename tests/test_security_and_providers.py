@@ -358,6 +358,28 @@ class TestCtrlDAndActionAllowlists(unittest.TestCase):
                 self.assertIn("terminal", res["error"].lower())
                 p_pkg.assert_not_called()
 
+    def test_apps_watcher_detects_new_and_removed_desktop_files(self) -> None:
+        from providers.apps import AppsProvider
+
+        with tempfile.TemporaryDirectory() as td:
+            app_dir = Path(td)
+            prov = AppsProvider(self.db, self.icons, {}, app_dirs=[app_dir])
+            self.assertEqual(prov.apps, [])
+            self.assertFalse(prov.check_for_changes())
+
+            desktop_file = app_dir / "orbi-demo.desktop"
+            desktop_file.write_text(
+                "[Desktop Entry]\nType=Application\nName=ORBI Demo App\nExec=true\n",
+                encoding="utf-8",
+            )
+            self.assertTrue(prov.check_for_changes())
+            self.assertEqual([a["name"] for a in prov.apps], ["ORBI Demo App"])
+            self.assertFalse(prov.check_for_changes())
+
+            desktop_file.unlink()
+            self.assertTrue(prov.check_for_changes())
+            self.assertEqual(prov.apps, [])
+
     def test_windows_provider_lua_dispatch_legacy_fallback_and_errors(self) -> None:
         from subprocess import CompletedProcess
         from providers.windows import parse_hyprland_version
