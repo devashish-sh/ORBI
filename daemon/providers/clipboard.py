@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime
+import logging
 from pathlib import Path
 import shutil
 import subprocess
+import time
 
 from db import StateDB
 from fuzzy import fuzzy_score
+
+logger = logging.getLogger("orbi.clipboard")
 
 
 def _rel_time(ts: float) -> str:
@@ -44,6 +48,10 @@ class ClipboardProvider:
         self.config = config
         self._tasks: list[asyncio.Task] = []
         self._procs: list[asyncio.subprocess.Process] = []
+        self.watcher_errors: dict[str, str] = {}
+        self._max_rapid_failures: int = 5
+        self._backoff_base: float = 0.5
+        self._rapid_exit_threshold: float = 2.0
 
     async def start_watchers(self) -> None:
         if self._tasks:
@@ -51,24 +59,33 @@ class ClipboardProvider:
         if not self.config.get("clipboard_watch", False):
             return
         if not shutil.which("wl-paste"):
+            self.watcher_errors["wl-paste"] = "wl-paste not found in PATH; clipboard watching disabled."
+            logger.warning(self.watcher_errors["wl-paste"])
             return
+        self.watcher_errors.clear()
         self._tasks.append(asyncio.create_task(self._watch_text()))
         self._tasks.append(asyncio.create_task(self._watch_image()))
 
     async def sync_watchers(self) -> None:
         if self.config.get("clipboard_watch", False):
+            # Restart if all watcher tasks exited previously
+            if self._tasks and all(t.done() for t in self._tasks):
+                await self.stop_watchers()
             await self.start_watchers()
         else:
+            self.watcher_errors.clear()
             await self.stop_watchers()
 
     async def stop_watchers(self) -> None:
-        for p in self._procs:
+        for p in list(self._procs):
             try:
                 p.terminate()
             except ProcessLookupError:
                 pass
-        for t in self._tasks:
+        for t in list(self._tasks):
             t.cancel()
+        if self._tasks:
+            await asyncio.gather(*self._tasks, return_exceptions=True)
         self._procs.clear()
         self._tasks.clear()
 
@@ -105,48 +122,78 @@ class ClipboardProvider:
         except Exception:
             return True
 
+    async def _run_watcher_loop(
+        self,
+        kind: str,
+        argv: list[str],
+        on_event,
+    ) -> None:
+        rapid_failures = 0
+        while True:
+            started = time.monotonic()
+            proc: asyncio.subprocess.Process | None = None
+            rc: int | None = None
+            try:
+                proc = await asyncio.create_subprocess_exec(
+                    *argv,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.DEVNULL,
+                )
+                self._procs.append(proc)
+                assert proc.stdout is not None
+                while True:
+                    line = await proc.stdout.readline()
+                    if not line:
+                        break
+                    await on_event()
+                rc = await proc.wait()
+            except asyncio.CancelledError:
+                if proc is not None and proc.returncode is None:
+                    try:
+                        proc.terminate()
+                    except ProcessLookupError:
+                        pass
+                break
+            except Exception as exc:
+                logger.warning("Clipboard %s watcher error: %s", kind, exc)
+                rc = -1
+            finally:
+                if proc is not None and proc in self._procs:
+                    self._procs.remove(proc)
+
+            elapsed = time.monotonic() - started
+            if elapsed >= self._rapid_exit_threshold:
+                rapid_failures = 0
+                await asyncio.sleep(self._backoff_base)
+            else:
+                rapid_failures += 1
+                if rapid_failures >= self._max_rapid_failures:
+                    msg = (
+                        f"Clipboard {kind} watcher stopped after {rapid_failures} rapid exits "
+                        f"(code {rc}). Check wl-clipboard / Wayland session."
+                    )
+                    self.watcher_errors[kind] = msg
+                    logger.warning(msg)
+                    break
+                delay = self._backoff_base * (2 ** (rapid_failures - 1))
+                await asyncio.sleep(delay)
+
     async def _watch_text(self) -> None:
         # Runs a tiny helper loop triggered by wl-paste --watch whenever clipboard changes
         sentinel = "__ORBI_CLIP_EVENT__\n"
-        while True:
-            try:
-                proc = await asyncio.create_subprocess_exec(
-                    "wl-paste", "--type", "text", "--watch", "printf", sentinel,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.DEVNULL,
-                )
-                self._procs.append(proc)
-                assert proc.stdout is not None
-                while True:
-                    line = await proc.stdout.readline()
-                    if not line:
-                        break
-                    await self._capture_current_text()
-            except asyncio.CancelledError:
-                break
-            except Exception:
-                await asyncio.sleep(2.0)
+        await self._run_watcher_loop(
+            "text",
+            ["wl-paste", "--type", "text", "--watch", "printf", sentinel],
+            self._capture_current_text,
+        )
 
     async def _watch_image(self) -> None:
         sentinel = "__ORBI_IMG_EVENT__\n"
-        while True:
-            try:
-                proc = await asyncio.create_subprocess_exec(
-                    "wl-paste", "--type", "image/png", "--watch", "printf", sentinel,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.DEVNULL,
-                )
-                self._procs.append(proc)
-                assert proc.stdout is not None
-                while True:
-                    line = await proc.stdout.readline()
-                    if not line:
-                        break
-                    await self._capture_current_image()
-            except asyncio.CancelledError:
-                break
-            except Exception:
-                await asyncio.sleep(2.0)
+        await self._run_watcher_loop(
+            "image",
+            ["wl-paste", "--type", "image/png", "--watch", "printf", sentinel],
+            self._capture_current_image,
+        )
 
     async def _capture_current_text(self) -> None:
         if not self.config.get("clipboard_watch", False):
@@ -220,6 +267,28 @@ class ClipboardProvider:
                         "subtitle": "Privacy protection active",
                         "body": "ORBI will not record new clipboard entries until you enable Clipboard History Monitoring in Settings.",
                         "meta": [["Status", "Paused (opt-in)"]],
+                        "actions": [],
+                    },
+                },
+            )
+        elif self.watcher_errors and not q:
+            err_msg = next(iter(self.watcher_errors.values()))
+            out.insert(
+                0,
+                {
+                    "id": "clip:error",
+                    "provider": "clipboard",
+                    "title": "Clipboard watcher stopped",
+                    "subtitle": err_msg,
+                    "badge": "WARNING",
+                    "icon_path": "",
+                    "glyph": "󰀪",
+                    "preview": {
+                        "type": "text",
+                        "title": "Clipboard Watcher Stopped",
+                        "subtitle": "Repeated wl-paste exits detected",
+                        "body": "\n".join(self.watcher_errors.values()),
+                        "meta": [["Status", "Stopped after retries"]],
                         "actions": [],
                     },
                 },
@@ -316,7 +385,7 @@ class ClipboardProvider:
     def execute(self, item_id: str, action: str = "copy") -> dict:
         if action not in ("default", "copy", "pin", "alt", "delete"):
             return {"ok": False, "close": False, "error": f"Unsupported clipboard action: {action}"}
-        if item_id == "clip:paused":
+        if item_id in ("clip:paused", "clip:error"):
             return {"ok": True, "close": False}
         if item_id == "clip:clear":
             if action == "delete":

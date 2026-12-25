@@ -622,6 +622,47 @@ class TestDaemonSocketLifecycle(unittest.IsolatedAsyncioTestCase):
             finally:
                 db.conn.close()
 
+    async def test_clipboard_watcher_backs_off_and_stops_on_rapid_exits(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            db = StateDB(base / "data", base / "cache")
+            try:
+                prov = ClipboardProvider(db, {"clipboard_watch": True})
+                prov._backoff_base = 0.01
+                prov._max_rapid_failures = 4
+                prov._rapid_exit_threshold = 2.0
+                spawns = 0
+
+                class InstantExitStdout:
+                    async def readline(self) -> bytes:
+                        return b""
+
+                class InstantExitProc:
+                    def __init__(self) -> None:
+                        self.stdout = InstantExitStdout()
+                        self.returncode = 1
+
+                    async def wait(self) -> int:
+                        return 1
+
+                    def terminate(self) -> None:
+                        pass
+
+                async def fake_spawn(*_args, **_kwargs):
+                    nonlocal spawns
+                    spawns += 1
+                    return InstantExitProc()
+
+                with patch("providers.clipboard.asyncio.create_subprocess_exec", side_effect=fake_spawn):
+                    await prov._watch_text()
+
+                self.assertEqual(spawns, 4)
+                self.assertIn("text", prov.watcher_errors)
+                items = prov.search("")
+                self.assertTrue(any(it["id"] == "clip:error" for it in items))
+            finally:
+                db.conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()
