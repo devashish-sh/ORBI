@@ -146,7 +146,7 @@ Rectangle {
                     let delta = 0;
 
                     if (event.pixelDelta && event.pixelDelta.y !== 0) {
-                        delta = event.pixelDelta.y * 2.6;
+                        delta = event.pixelDelta.y * 4.6;
                     } else if (event.angleDelta.y !== 0) {
                         const now = Date.now();
                         const dir = event.angleDelta.y > 0 ? 1 : -1;
