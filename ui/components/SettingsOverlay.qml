@@ -105,20 +105,35 @@ Rectangle {
             contentHeight: contentCol.implicitHeight
             clip: true
             boundsBehavior: Flickable.StopAtBounds
-            flickDeceleration: 2400
-            maximumFlickVelocity: 2600
+            flickDeceleration: 3200
+            maximumFlickVelocity: 4500
 
             property real smoothTargetY: 0
+            property real _lastWheelMs: 0
+            property int _wheelStreak: 0
+            property int _lastWheelDir: 0
 
-            NumberAnimation {
-                id: settingsScrollAnim
-                target: settingsFlick
-                property: "contentY"
-                duration: 210
-                easing.type: Easing.OutCubic
+            Timer {
+                id: settingsScrollTimer
+                interval: 12
+                repeat: true
+                onTriggered: {
+                    const maxY = Math.max(0, settingsFlick.contentHeight - settingsFlick.height);
+                    const target = Math.max(0, Math.min(maxY, settingsFlick.smoothTargetY));
+                    const diff = target - settingsFlick.contentY;
+                    if (Math.abs(diff) < 0.75) {
+                        settingsFlick.contentY = target;
+                        settingsScrollTimer.stop();
+                    } else {
+                        settingsFlick.contentY = settingsFlick.contentY + diff * 0.36;
+                    }
+                }
             }
 
-            onMovementStarted: settingsScrollAnim.stop()
+            onMovementStarted: {
+                settingsScrollTimer.stop();
+                settingsFlick.smoothTargetY = settingsFlick.contentY;
+            }
 
             WheelHandler {
                 target: null
@@ -126,20 +141,29 @@ Rectangle {
                 onWheel: event => {
                     const maxY = Math.max(0, settingsFlick.contentHeight - settingsFlick.height);
                     if (maxY <= 0) return;
+
+                    const base = settingsScrollTimer.running ? settingsFlick.smoothTargetY : settingsFlick.contentY;
+                    let delta = 0;
+
                     if (event.pixelDelta && event.pixelDelta.y !== 0) {
-                        settingsScrollAnim.stop();
-                        const nextY = Math.max(0, Math.min(maxY, settingsFlick.contentY - event.pixelDelta.y));
-                        settingsFlick.contentY = nextY;
-                        settingsFlick.smoothTargetY = nextY;
+                        delta = event.pixelDelta.y * 2.6;
                     } else if (event.angleDelta.y !== 0) {
-                        const base = settingsScrollAnim.running ? settingsFlick.smoothTargetY : settingsFlick.contentY;
-                        const step = (event.angleDelta.y / 120.0) * 112;
-                        const nextY = Math.max(0, Math.min(maxY, base - step));
-                        settingsFlick.smoothTargetY = nextY;
-                        settingsScrollAnim.stop();
-                        settingsScrollAnim.from = settingsFlick.contentY;
-                        settingsScrollAnim.to = nextY;
-                        settingsScrollAnim.start();
+                        const now = Date.now();
+                        const dir = event.angleDelta.y > 0 ? 1 : -1;
+                        if (now - settingsFlick._lastWheelMs < 170 && dir === settingsFlick._lastWheelDir) {
+                            settingsFlick._wheelStreak = Math.min(6, settingsFlick._wheelStreak + 1);
+                        } else {
+                            settingsFlick._wheelStreak = 0;
+                        }
+                        settingsFlick._lastWheelMs = now;
+                        settingsFlick._lastWheelDir = dir;
+                        const accel = 1.0 + settingsFlick._wheelStreak * 0.18;
+                        delta = (event.angleDelta.y / 120.0) * 210 * accel;
+                    }
+
+                    if (delta !== 0) {
+                        settingsFlick.smoothTargetY = Math.max(0, Math.min(maxY, base - delta));
+                        if (!settingsScrollTimer.running) settingsScrollTimer.start();
                     }
                     event.accepted = true;
                 }

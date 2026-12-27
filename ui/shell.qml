@@ -273,8 +273,9 @@ ShellRoot {
 
     onSelectedIndexChanged: {
         if (resultsList && resultsList.currentIndex !== selectedIndex) {
-            resultsScrollAnim.stop();
+            resultsScrollTimer.stop();
             resultsList.currentIndex = selectedIndex;
+            resultsList.smoothTargetY = resultsList.contentY;
         }
     }
     property var hiddenApps: []
@@ -392,7 +393,9 @@ ShellRoot {
         selectedIndex = 0;
         searchInput.text = queryText;
         isOpen = true;
+        resultsScrollTimer.stop();
         resultsList.positionViewAtBeginning();
+        resultsList.smoothTargetY = 0;
         dispatchQuery(queryText);
         focusTimer.restart();
     }
@@ -526,6 +529,7 @@ ShellRoot {
                 if (targetIdx >= 0 && targetIdx < resultsList.count) {
                     const oldDur = resultsList.highlightMoveDuration;
                     resultsList.highlightMoveDuration = 0;
+                    resultsScrollTimer.stop();
                     if (keepPos) {
                         const maxY = Math.max(0, resultsList.contentHeight - resultsList.height);
                         resultsList.contentY = Math.min(prevY, maxY);
@@ -534,6 +538,7 @@ ShellRoot {
                     }
                     resultsList.currentIndex = targetIdx;
                     resultsList.positionViewAtIndex(targetIdx, ListView.Contain);
+                    resultsList.smoothTargetY = resultsList.contentY;
                     resultsList.highlightMoveDuration = oldDur;
                 }
             });
@@ -786,12 +791,14 @@ ShellRoot {
                                         return;
                                     } else if (event.key === Qt.Key_Down) {
                                         event.accepted = true;
+                                        resultsScrollTimer.stop();
                                         root.keyboardNav = true;
                                         if (root.items.length > 0 && root.selectedIndex < root.items.length - 1) {
                                             root.selectedIndex += 1;
                                         }
                                     } else if (event.key === Qt.Key_Up) {
                                         event.accepted = true;
+                                        resultsScrollTimer.stop();
                                         root.keyboardNav = true;
                                         if (root.items.length > 0 && root.selectedIndex > 0) {
                                             root.selectedIndex -= 1;
@@ -1223,27 +1230,42 @@ ShellRoot {
                         anchors.bottomMargin: 6
                         anchors.rightMargin: 2
                         clip: true
-                        cacheBuffer: 420
+                        cacheBuffer: 1200
                         model: root.items
                         highlightFollowsCurrentItem: true
-                        highlightMoveDuration: 105
+                        highlightMoveDuration: 95
                         highlightMoveVelocity: -1
-                        highlightResizeDuration: 70
+                        highlightResizeDuration: 60
                         boundsBehavior: Flickable.StopAtBounds
-                        flickDeceleration: 2400
-                        maximumFlickVelocity: 2600
+                        flickDeceleration: 3200
+                        maximumFlickVelocity: 4500
 
                         property real smoothTargetY: 0
+                        property real _lastWheelMs: 0
+                        property int _wheelStreak: 0
+                        property int _lastWheelDir: 0
 
-                        NumberAnimation {
-                            id: resultsScrollAnim
-                            target: resultsList
-                            property: "contentY"
-                            duration: 200
-                            easing.type: Easing.OutCubic
+                        Timer {
+                            id: resultsScrollTimer
+                            interval: 12
+                            repeat: true
+                            onTriggered: {
+                                const maxY = Math.max(0, resultsList.contentHeight - resultsList.height);
+                                const target = Math.max(0, Math.min(maxY, resultsList.smoothTargetY));
+                                const diff = target - resultsList.contentY;
+                                if (Math.abs(diff) < 0.75) {
+                                    resultsList.contentY = target;
+                                    resultsScrollTimer.stop();
+                                } else {
+                                    resultsList.contentY = resultsList.contentY + diff * 0.36;
+                                }
+                            }
                         }
 
-                        onMovementStarted: resultsScrollAnim.stop()
+                        onMovementStarted: {
+                            resultsScrollTimer.stop();
+                            resultsList.smoothTargetY = resultsList.contentY;
+                        }
 
                         WheelHandler {
                             target: null
@@ -1252,20 +1274,31 @@ ShellRoot {
                                 const maxY = Math.max(0, resultsList.contentHeight - resultsList.height);
                                 if (maxY <= 0) return;
                                 root.keyboardNav = false;
+
+                                const base = resultsScrollTimer.running ? resultsList.smoothTargetY : resultsList.contentY;
+                                let delta = 0;
+
                                 if (event.pixelDelta && event.pixelDelta.y !== 0) {
-                                    resultsScrollAnim.stop();
-                                    const nextY = Math.max(0, Math.min(maxY, resultsList.contentY - event.pixelDelta.y));
-                                    resultsList.contentY = nextY;
-                                    resultsList.smoothTargetY = nextY;
+                                    // Wayland touchpad: amplify raw pixelDelta for crisp, effortless swipes
+                                    delta = event.pixelDelta.y * 2.6;
                                 } else if (event.angleDelta.y !== 0) {
-                                    const base = resultsScrollAnim.running ? resultsList.smoothTargetY : resultsList.contentY;
-                                    const step = (event.angleDelta.y / 120.0) * 108;
-                                    const nextY = Math.max(0, Math.min(maxY, base - step));
-                                    resultsList.smoothTargetY = nextY;
-                                    resultsScrollAnim.stop();
-                                    resultsScrollAnim.from = resultsList.contentY;
-                                    resultsScrollAnim.to = nextY;
-                                    resultsScrollAnim.start();
+                                    // Mouse wheel: crisp 4-row step with smooth velocity ramp on rapid flicks
+                                    const now = Date.now();
+                                    const dir = event.angleDelta.y > 0 ? 1 : -1;
+                                    if (now - resultsList._lastWheelMs < 170 && dir === resultsList._lastWheelDir) {
+                                        resultsList._wheelStreak = Math.min(6, resultsList._wheelStreak + 1);
+                                    } else {
+                                        resultsList._wheelStreak = 0;
+                                    }
+                                    resultsList._lastWheelMs = now;
+                                    resultsList._lastWheelDir = dir;
+                                    const accel = 1.0 + resultsList._wheelStreak * 0.18;
+                                    delta = (event.angleDelta.y / 120.0) * 210 * accel;
+                                }
+
+                                if (delta !== 0) {
+                                    resultsList.smoothTargetY = Math.max(0, Math.min(maxY, base - delta));
+                                    if (!resultsScrollTimer.running) resultsScrollTimer.start();
                                 }
                                 event.accepted = true;
                             }
