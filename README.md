@@ -69,6 +69,7 @@ Suggested walkthrough: open launcher → app search → preview pane → clipboa
 - Fuzzy and 1-typo-tolerant search across app names, generic descriptions, and keywords, with category badges and icon resolution.
 - Favorites, hidden apps, and frecency-based ordering stored locally.
 - Supports desktop-entry actions (`Alt+1..3` or click in preview).
+- Uninstall installed applications directly from the preview drawer or via `Ctrl + Shift + U` (detects Arch `pacman`/AUR packages, Flatpaks, and user-local `.desktop` entries, and runs interactively in your terminal for confirmation).
 - Launches terminal applications in your detected or configured terminal emulator.
 
 ### Command palette modes
@@ -245,6 +246,7 @@ All action shortcuts below can be viewed and rebound live inside **Settings → 
 | `Esc` | Close Settings or close ORBI | Core navigation |
 | `Ctrl + F` | Favorite / unfavorite selected app (Apps mode) | Yes |
 | `Ctrl + H` | Hide selected app (Apps mode) | Yes |
+| `Ctrl + Shift + U` | Uninstall selected app interactively in terminal (Apps mode) | Yes |
 | `Delete` | Delete clipboard item or close window (Clipboard & Windows modes only) | Yes |
 | `Ctrl + L` | Clear the search field | Yes |
 | `Ctrl + ,` | Open / close the Settings overlay | Yes |
@@ -299,6 +301,7 @@ Example:
   "keybindings": {
     "favorite": "Ctrl+F",
     "hide": "Ctrl+H",
+    "uninstall": "Ctrl+Shift+U",
     "delete": "Delete",
     "clear": "Ctrl+L",
     "settings": "Ctrl+,"

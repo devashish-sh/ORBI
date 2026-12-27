@@ -56,6 +56,7 @@ ShellRoot {
             property var keybindings: ({
                 "favorite": "Ctrl+F",
                 "hide": "Ctrl+H",
+                "uninstall": "Ctrl+Shift+U",
                 "delete": "Delete",
                 "clear": "Ctrl+L",
                 "settings": "Ctrl+,"
@@ -67,6 +68,7 @@ ShellRoot {
     readonly property var defaultKeybindings: ({
         "favorite": "Ctrl+F",
         "hide": "Ctrl+H",
+        "uninstall": "Ctrl+Shift+U",
         "delete": "Delete",
         "clear": "Ctrl+L",
         "settings": "Ctrl+,"
@@ -91,7 +93,7 @@ ShellRoot {
     function mergeKeybindings(raw) {
         const d = defaultKeybindings;
         const src = raw || {};
-        const keys = ["favorite", "hide", "delete", "clear", "settings"];
+        const keys = ["favorite", "hide", "uninstall", "delete", "clear", "settings"];
         const out = {};
         const seen = {};
         for (let i = 0; i < keys.length; i++) {
@@ -114,6 +116,7 @@ ShellRoot {
         const labels = {
             "favorite": "Favorite App",
             "hide": "Hide App",
+            "uninstall": "Uninstall App",
             "delete": "Delete / Close",
             "clear": "Clear Search",
             "settings": "Open Settings"
@@ -816,6 +819,11 @@ ShellRoot {
                                         event.accepted = true;
                                         if (root.selectedItem && root.selectedItem.provider === "apps") {
                                             root.triggerAction("hide");
+                                        }
+                                    } else if (root.matchesKeybind(event, root.keybindings.uninstall)) {
+                                        event.accepted = true;
+                                        if (root.selectedItem && root.selectedItem.provider === "apps") {
+                                            root.triggerAction("uninstall");
                                         }
                                     } else if (root.matchesKeybind(event, root.keybindings.delete)) {
                                         // Only trigger destructive delete/close in Clipboard & Windows modes.

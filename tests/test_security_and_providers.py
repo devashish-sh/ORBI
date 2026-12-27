@@ -405,6 +405,62 @@ class TestCtrlDAndActionAllowlists(unittest.TestCase):
             self.assertTrue(prov.check_for_changes())
             self.assertEqual(prov.apps, [])
 
+    def test_app_uninstall_supports_pacman_flatpak_local_and_rejects_unknown(self) -> None:
+        from subprocess import CompletedProcess
+        from providers.apps import AppsProvider
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            sys_desktop = base / "kitty.desktop"
+            sys_desktop.write_text(
+                "[Desktop Entry]\nType=Application\nName=Kitty\nExec=kitty\n",
+                encoding="utf-8",
+            )
+            prov = AppsProvider(self.db, self.icons, {"keybindings": {"uninstall": "Ctrl+Shift+U"}}, app_dirs=[base])
+            item = prov.search("kitty")[0]
+            act_ids = [a["id"] for a in item["preview"]["actions"]]
+            self.assertIn("uninstall", act_ids)
+
+            # 1. Arch pacman/AUR owned .desktop -> interactive sudo pacman -Rns (NEVER --noconfirm)
+            with patch("providers.apps.shutil.which", side_effect=lambda b: f"/usr/bin/{b}" if b in ("pacman", "kitty") else None), \
+                 patch("providers.apps.subprocess.run", return_value=CompletedProcess(["pacman"], 0, "kitty\n", "")), \
+                 patch("providers.apps.subprocess.Popen") as popen:
+                res = prov.execute("app:kitty.desktop", "uninstall")
+                self.assertTrue(res["ok"])
+                self.assertTrue(res["close"])
+                cmd_joined = " ".join(popen.call_args[0][0])
+                self.assertIn("sudo pacman -Rns -- kitty", cmd_joined)
+                self.assertNotIn("--noconfirm", cmd_joined)
+
+            # 2. Flatpak app -> interactive flatpak uninstall (NEVER -y)
+            fp_dir = base / ".local/share/flatpak/exports/share/applications"
+            fp_dir.mkdir(parents=True)
+            fp_desktop = fp_dir / "org.mozilla.firefox.desktop"
+            fp_desktop.write_text(
+                "[Desktop Entry]\nType=Application\nName=Firefox Flatpak\nExec=flatpak run org.mozilla.firefox\nX-Flatpak=org.mozilla.firefox\n",
+                encoding="utf-8",
+            )
+            prov_fp = AppsProvider(self.db, self.icons, {}, app_dirs=[fp_dir])
+            with patch("providers.apps.shutil.which", side_effect=lambda b: f"/usr/bin/{b}" if b in ("flatpak", "kitty") else None), \
+                 patch("providers.apps.subprocess.Popen") as popen:
+                res_fp = prov_fp.execute("app:org.mozilla.firefox.desktop", "uninstall")
+                self.assertTrue(res_fp["ok"])
+                cmd_fp = " ".join(popen.call_args[0][0])
+                self.assertIn("flatpak uninstall --user -- org.mozilla.firefox", cmd_fp)
+                self.assertNotIn(" -y", cmd_fp)
+
+            # 3. Unmanaged .desktop (not pacman, not flatpak, not in ~/.local/share/applications) -> rejected safely
+            with patch("providers.apps.shutil.which", return_value="/usr/bin/pacman"), \
+                 patch("providers.apps.subprocess.run", return_value=CompletedProcess(["pacman"], 1, "", "error: No package owns")), \
+                 patch("providers.apps.subprocess.Popen") as popen:
+                res_unk = prov.execute("app:kitty.desktop", "uninstall")
+                self.assertFalse(res_unk["ok"])
+                popen.assert_not_called()
+
+            # 4. Delete action MUST still remain blocked in Apps mode
+            res_del = prov.execute("app:kitty.desktop", "delete")
+            self.assertFalse(res_del["ok"])
+
     def test_windows_provider_lua_dispatch_legacy_fallback_and_errors(self) -> None:
         from subprocess import CompletedProcess
         from providers.windows import parse_hyprland_version

@@ -23,6 +23,7 @@ Rectangle {
     property var keybindings: ({
         "favorite": "Ctrl+F",
         "hide": "Ctrl+H",
+        "uninstall": "Ctrl+Shift+U",
         "delete": "Delete",
         "clear": "Ctrl+L",
         "settings": "Ctrl+,"
@@ -40,11 +41,12 @@ Rectangle {
     signal borderStylePicked(string style)
 
     readonly property var editableKeybinds: [
-        { id: "favorite", label: "Favorite App",   desc: "Toggle ♥ on selected app" },
-        { id: "hide",     label: "Hide App",       desc: "Hide selected app from list" },
-        { id: "delete",   label: "Delete / Close", desc: "Clipboard & Windows modes only" },
-        { id: "clear",    label: "Clear Search",   desc: "Reset search input field" },
-        { id: "settings", label: "Open Settings",  desc: "Toggle this Settings panel" }
+        { id: "favorite",  label: "Favorite App",   desc: "Toggle ♥ on selected app" },
+        { id: "hide",      label: "Hide App",       desc: "Hide selected app from list" },
+        { id: "uninstall", label: "Uninstall App",  desc: "Uninstall selected app in terminal (interactive)" },
+        { id: "delete",    label: "Delete / Close", desc: "Clipboard & Windows modes only" },
+        { id: "clear",     label: "Clear Search",   desc: "Reset search input field" },
+        { id: "settings",  label: "Open Settings",  desc: "Toggle this Settings panel" }
     ]
     signal borderAnimPicked(string anim)
     signal sortModePicked(string mode)

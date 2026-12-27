@@ -17,6 +17,7 @@
   "keybindings": {
     "favorite": "Ctrl+F",
     "hide": "Ctrl+H",
+    "uninstall": "Ctrl+Shift+U",
     "delete": "Delete",
     "clear": "Ctrl+L",
     "settings": "Ctrl+,"

@@ -309,7 +309,8 @@ Item {
                     required property var modelData
                     required property int index
                     readonly property bool isPrimary: abtn.index === 0
-                    readonly property bool isDanger: String(abtn.modelData.id || "") === "delete"
+                    readonly property string actionId: String(abtn.modelData.id || "")
+                    readonly property bool isDanger: abtn.actionId === "delete" || abtn.actionId === "remove" || abtn.actionId === "uninstall"
 
                     height: 28
                     width: arow.implicitWidth + 16

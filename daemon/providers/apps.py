@@ -7,15 +7,18 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import subprocess
 
 from db import StateDB
 from fuzzy import fuzzy_score
 from icons import IconResolver
-from terminal import build_exec_argv, resolve_terminal
+from terminal import build_exec_argv, build_shell_hold_argv, resolve_terminal
 
 FIELD_CODE_RE = re.compile(r"%[fFuUdDnNickvm]")
 IGNORED_CATS = {"qt", "kde", "gnome", "gtk", "application", "xfce", "core", "consoleonly"}
+VALID_PKG_NAME_RE = re.compile(r"^[a-z0-9@._+][a-z0-9@._+-]{0,127}$")
+VALID_FLATPAK_ID_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{1,127}$")
 
 
 def _clean_exec(raw_exec: str) -> str:
@@ -209,9 +212,70 @@ class AppsProvider:
             "icon_path": icon_path,
             "actions": actions,
             "desktop_path": str(path),
+            "x_flatpak": sec.get("X-Flatpak", "").strip(),
         }
         app["category"] = _classify_category(app, self.config.get("category_overrides"))
         return app
+
+    def resolve_uninstall_target(self, app: dict) -> tuple[str, str, str] | None:
+        """Resolve a safe interactive uninstall command for an application.
+
+        Returns (kind, label, shell_cmd) where kind is 'flatpak', 'pacman', or 'local',
+        or None if no safe package manager / local entry can be identified.
+        Never uses --noconfirm or -y so the user always confirms interactively in terminal.
+        """
+        raw_path = str(app.get("desktop_path") or "").strip()
+        desktop_path = Path(raw_path) if raw_path else None
+        path_str = str(desktop_path) if desktop_path else ""
+
+        # 1. Flatpak app (user or system export, or X-Flatpak header)
+        x_flatpak = str(app.get("x_flatpak") or "").strip()
+        is_flatpak_dir = "flatpak/exports/share/applications" in path_str
+        if x_flatpak or is_flatpak_dir:
+            app_id = x_flatpak or (desktop_path.stem if desktop_path else "")
+            if app_id and VALID_FLATPAK_ID_RE.fullmatch(app_id):
+                if not shutil.which("flatpak"):
+                    raise RuntimeError("flatpak binary not found on PATH")
+                scope_flag = ""
+                if "/.local/share/flatpak/" in path_str:
+                    scope_flag = "--user "
+                elif path_str.startswith("/var/lib/flatpak/"):
+                    scope_flag = "--system "
+                quoted = shlex.quote(app_id)
+                banner = shlex.quote(f"==> Uninstalling Flatpak: {app['name']} ({app_id})\n\n")
+                return ("flatpak", app_id, f"printf %b {banner}; flatpak uninstall {scope_flag}-- {quoted}")
+
+        # 2. Arch pacman / AUR package owning this .desktop file
+        if desktop_path and desktop_path.is_file() and shutil.which("pacman"):
+            try:
+                r = subprocess.run(
+                    ["pacman", "-Qqo", "--", str(desktop_path)],
+                    capture_output=True,
+                    text=True,
+                    timeout=3.0,
+                )
+                if r.returncode == 0 and r.stdout.strip():
+                    pkg = r.stdout.strip().splitlines()[0].strip()
+                    if VALID_PKG_NAME_RE.fullmatch(pkg):
+                        quoted = shlex.quote(pkg)
+                        banner = shlex.quote(f"==> Uninstalling package: {app['name']} ({pkg})\n\n")
+                        return ("pacman", pkg, f"printf %b {banner}; sudo pacman -Rns -- {quoted}")
+            except Exception:
+                pass
+
+        # 3. User-local .desktop entry inside ~/.local/share/applications (remove shortcut file only)
+        if desktop_path and desktop_path.is_file():
+            try:
+                local_apps_dir = (Path.home() / ".local/share/applications").resolve()
+                resolved = desktop_path.resolve()
+                if resolved.parent == local_apps_dir and resolved.suffix == ".desktop":
+                    quoted = shlex.quote(str(resolved))
+                    banner = shlex.quote(f"==> Removing local desktop entry for: {app['name']}\n\n")
+                    return ("local", resolved.name, f"printf %b {banner}; rm -i -- {quoted}")
+            except OSError:
+                pass
+
+        return None
 
     def search(
         self,
@@ -298,13 +362,20 @@ class AppsProvider:
         if app["terminal"]:
             meta.append(["Runs in", resolve_terminal(self.config) or "(no terminal installed)"])
 
+        kb = self.config.get("keybindings") if isinstance(self.config.get("keybindings"), dict) else {}
+        fav_hint = str(kb.get("favorite") or "Ctrl+F")
+        hide_hint = str(kb.get("hide") or "Ctrl+H")
+        uninstall_hint = str(kb.get("uninstall") or "Ctrl+Shift+U")
+
         preview_actions = [
             {"id": "launch", "label": "Launch", "hint": "↵"},
-            {"id": "favorite", "label": "Unfavorite" if is_fav else "Favorite", "hint": "Ctrl+F"},
-            {"id": "hide", "label": "Hide", "hint": "Ctrl+H"},
+            {"id": "favorite", "label": "Unfavorite" if is_fav else "Favorite", "hint": fav_hint},
+            {"id": "hide", "label": "Hide", "hint": hide_hint},
         ]
         for idx, act in enumerate(app["actions"][:3], start=1):
             preview_actions.append({"id": act["id"], "label": act["label"], "hint": f"Alt+{idx}"})
+        if app.get("desktop_path"):
+            preview_actions.append({"id": "uninstall", "label": "Uninstall", "hint": uninstall_hint})
 
         return {
             "id": app["id"],
@@ -348,6 +419,27 @@ class AppsProvider:
                 "refresh": True,
                 "toast": f"Hidden {app['name']} (restore in Settings)",
             }
+
+        if action == "uninstall":
+            try:
+                target = self.resolve_uninstall_target(app)
+            except Exception as exc:
+                return {"ok": False, "close": False, "error": str(exc), "toast": str(exc)}
+            if target is None:
+                msg = f"Cannot uninstall {app['name']}: not owned by pacman, flatpak, or local user entries"
+                return {"ok": False, "close": False, "error": msg, "toast": msg}
+            _kind, _label, uninstall_cmd = target
+            try:
+                subprocess.Popen(
+                    build_shell_hold_argv(self.config, uninstall_cmd),
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
+                return {"ok": True, "close": True}
+            except Exception as exc:
+                return {"ok": False, "close": False, "error": str(exc), "toast": str(exc)}
 
         cmd_str = app["exec"]
         if action.startswith("action:"):
